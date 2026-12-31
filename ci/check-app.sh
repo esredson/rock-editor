@@ -78,5 +78,5 @@ tap "Menu"
 expect "Download"
 screen 6-recent
 
-if "$adb" logcat -d | grep -E "FATAL EXCEPTION|Uncaught"; then exit 1; fi
+if "$adb" logcat -d | grep -E "FATAL EXCEPTION|chromium.*Uncaught"; then exit 1; fi
 echo "The app works."

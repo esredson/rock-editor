@@ -21,6 +21,14 @@ tap() { # taps the middle of the element with this text or label
   read -r x1 y1 x2 y2 <<<"$b"
   "$adb" shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }
+file_has() { # waits until the saved file holds exactly this text
+  for _ in $(seq 15); do
+    if [ "$("$adb" shell cat /sdcard/Download/Hello.md 2>/dev/null)" = "$1" ]; then echo "saved: $1"; return; fi
+    sleep 1
+  done
+  screen failed; texts; "$adb" shell ls -la /sdcard/Download; "$adb" shell cat /sdcard/Download/Hello.md || true
+  echo "The file does not hold: $1"; exit 1
+}
 
 "$adb" install -r "$1"
 "$adb" logcat -c
@@ -35,14 +43,40 @@ sleep 2
 "$adb" shell input text "Hello"
 expect "Hello"
 screen 3-new-file
+# Unsaved text survives closing the app.
+"$adb" shell am force-stop "$app"
+"$adb" shell am start -W -n "$app/.MainActivity"
+expect "Hello"
+
+# A new file is saved through Android's file picker, then again directly.
 tap "Save"
-sleep 5
-screen 4-save
-"$adb" shell input keyevent KEYCODE_BACK
+expect "Hello.md"
+screen 4-picker
+tap "[Ss][Aa][Vv][Ee]"
+file_has "Hello"
+expect "Close Hello.md"
+tap "Hello"
+"$adb" shell input keyevent KEYCODE_MOVE_END
+"$adb" shell input text "Rock"
+expect "Hello.md, changed"
+tap "Save"
+file_has "HelloRock"
+
+# Rock may still write the file after a restart.
 sleep 2
 "$adb" shell am force-stop "$app"
 "$adb" shell am start -W -n "$app/.MainActivity"
-expect "Hello"   # unsaved text survives closing the app
-screen 5-after-restart
+expect "HelloRock"
+tap "HelloRock"
+"$adb" shell input keyevent KEYCODE_MOVE_END
+"$adb" shell input text "2"
+expect "Hello.md, changed"
+tap "Save"
+file_has "HelloRock2"
+screen 5-saved
+tap "Menu"
+expect "Download"
+screen 6-recent
+
 if "$adb" logcat -d | grep -E "FATAL EXCEPTION|Uncaught"; then exit 1; fi
 echo "The app works."

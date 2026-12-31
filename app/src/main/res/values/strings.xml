@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rock Editor</string>
+    <string name="no_app">No app on this phone opens this.</string>
+    <string name="no_access">Rock can no longer reach this file. Open it from the menu again.</string>
+    <string name="no_picker">This phone has no file picker.</string>
+</resources>

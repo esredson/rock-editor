@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; img-src data:">
+<title>Rock Editor</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <button id="menu-open" class="icon" type="button" aria-label="Menu" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
+  </button>
+  <div id="tabs" role="tablist" aria-label="Open files"></div>
+  <button id="save" class="icon" type="button" aria-label="Save" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5A1.5 1.5 0 016.5 5h9.3L19 8.2v9.3a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 015 17.5zM8.5 5v4h6V5M8.5 19v-5.5h7V19"/></svg>
+  </button>
+</header>
+<main id="editor"></main>
+<div id="link-bar" hidden></div>
+
+<div id="scrim" hidden></div>
+<nav id="menu" aria-label="Menu" inert>
+  <div class="stone">
+    <svg viewBox="0 36 320 154" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <g class="far"><path class="f3" d="M196 190l20-62 52-34 52 20v76z"/><path class="f4" d="M268 94l52 20v76h-34z"/></g>
+      <path class="f1" d="M72 74l62-30 14 58-62 26z"/>
+      <path class="f2" d="M134 44l58 34-44 24z"/>
+      <path class="f3" d="M192 78l46 62-90-38z"/>
+      <path class="f5" d="M238 140l18 50h-80l-28-88z"/>
+      <path class="f4" d="M148 102l28 88H70l16-62z"/>
+      <path class="f2" d="M72 74l14 54-16 62H30l6-58z"/>
+    </svg>
+    <h1>Rock Editor</h1>
+  </div>
+  <div class="actions">
+    <button id="open-file" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6.5h5.5l2 2.5H20v9z"/></svg>Open a file</button>
+    <button id="new-file" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>New file</button>
+  </div>
+  <h2>Recent files</h2>
+  <ul id="recent"></ul>
+</nav>
+
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

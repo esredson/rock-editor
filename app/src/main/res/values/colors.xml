@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same colors as web/src/style.css -->
+<resources>
+    <color name="page">#FFFFFF</color>
+    <color name="granite">#DFE3E5</color>
+    <color name="azurite">#2447C9</color>
+</resources>

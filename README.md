@@ -1,0 +1,38 @@
+# Rock Editor
+
+A clean text editor for Android that formats markdown as you write.
+
+- **Formatted lines.** Markdown signs are hidden. Put the cursor on a formatted line and tap the pencil beside it to see and edit its markdown. Leaving the line formats it again.
+- **Links** to the web, `[site](https://example.com)`, and to files, `[plan](../Work/plan.md)`. After you type `[text](`, a bar offers your recent files and the file picker. Put the cursor on a link to open it.
+- **Tabs** at the top. A `*` marks a file with unsaved changes, and the save icon lights up.
+- **Menu** at the top left, with recent files, *Open a file* and *New file*.
+- Code blocks with colors, checkboxes, light and dark themes. Unsaved text is still there if Android closes the app.
+
+The app asks for no permissions and never goes online. It reads and writes only the files you pick.
+
+## Install
+
+Android 8 or later. Every push builds an APK (Actions, latest run, *rock-editor*). A tag such as `v1.0` puts it on the Releases page.
+
+## Build
+
+```sh
+cd web && npm ci && npm run build && cd ..   # only after changing the editor
+./gradlew assembleRelease                    # app/build/outputs/apk/release/
+```
+
+Or open the folder in Android Studio and press Run: the built editor is already in the repository.
+
+## Where things are
+
+| Path | What it is |
+| --- | --- |
+| `web/src` | The editor, built on [CodeMirror](https://codemirror.net) |
+| `web/src/livemd.js` | Hiding markdown, and the line in markdown mode |
+| `web/src/links.js` | Link paths |
+| `web/test` | Tests, run in Chrome as on a phone: `npm test` |
+| `app/src/main/java` | The Android side: files, back button, remembered tabs |
+| `app/src/main/assets/www` | The built editor. Don't edit it by hand |
+| `ci` | Starts the app on an emulator and checks it |
+
+`app/debug.keystore` is a debug key with a public password, so that updates install over each other. Make a private key before publishing the app in a store.

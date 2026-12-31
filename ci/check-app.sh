@@ -78,5 +78,6 @@ tap "Menu"
 expect "Download"
 screen 6-recent
 
-if "$adb" logcat -d | grep -E "FATAL EXCEPTION|chromium.*Uncaught"; then exit 1; fi
+# Crashes name the app they belong to; page errors come from chromium.
+if "$adb" logcat -d | grep -E "Process: $app|chromium.*Uncaught"; then exit 1; fi
 echo "The app works."

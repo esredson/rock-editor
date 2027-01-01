@@ -15,9 +15,18 @@ why() { # what is on the screen, and what Android said about the app
 }
 screen() { "$adb" exec-out screencap -p >"screens/$1.png"; }
 texts() { "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; "$adb" exec-out cat /sdcard/ui.xml; }
+# Google Play services updates itself after the first start of a phone, and Android then closes the
+# apps that use it. Only for that reason (12, DEPENDENCY DIED), the app is started again.
+revive() {
+  [ -z "$("$adb" shell pidof "$app")" ] || return 0
+  ends | grep -A1 "process=$app" | grep -m1 reason | grep -q "reason=12 " || return 0
+  echo "Google Play services restarted: starting the app again"
+  "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
+}
 expect() { # waits until the text is on the screen
   for _ in $(seq 30); do
     if texts | grep -qF "$1"; then echo "sees: $1"; return; fi
+    revive
     sleep 2
   done
   screen failed; why
@@ -44,6 +53,16 @@ file_has() { # waits until the saved file holds exactly this text
   screen failed; texts; "$adb" shell ls -la /sdcard/Download; "$adb" shell cat /sdcard/Download/Hello.md || true
   echo "The file does not hold: $1"; exit 1
 }
+
+# Wait until Google Play services has run for a minute without restarting.
+before="" same=0
+for _ in $(seq 24); do
+  now=$("$adb" shell pidof com.google.android.gms.persistent || true)
+  if [ -n "$now" ] && [ "$now" = "$before" ]; then same=$((same + 1)); else same=0; fi
+  before=$now
+  [ $same -ge 6 ] && break
+  sleep 10
+done
 
 "$adb" install -r "$1"
 "$adb" logcat -c
@@ -87,6 +106,7 @@ for n in $(seq 10); do
   "$adb" shell am force-stop "$app"
   "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
   sleep $((n * 3))
+  revive
   front=$("$adb" shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' || true)
   if ! grep -qF "$app" <<<"$front"; then
     echo "Start $n: in front is $front"

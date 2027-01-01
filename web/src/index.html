@@ -22,11 +22,16 @@
   <button id="find-next" type="button" aria-label="Next match"></button>
   <button id="find-close" type="button" aria-label="Close search"></button>
 </div>
+<div id="chars" role="toolbar" aria-label="Special characters" hidden>
+  <div id="chars-recent"></div>
+  <button id="chars-all" type="button" aria-label="All characters">…</button>
+</div>
 <footer id="bar">
   <span id="place"></span>
   <button id="undo" type="button" aria-label="Undo"></button>
   <button id="redo" type="button" aria-label="Redo"></button>
   <button id="search" type="button" aria-label="Search" aria-expanded="false"></button>
+  <button id="chars-open" type="button" aria-label="Special characters" aria-expanded="false"></button>
   <button id="save" type="button" aria-label="Save" disabled></button>
   <button id="save-as" type="button" aria-label="Save as"></button>
 </footer>
@@ -71,6 +76,11 @@
     <input id="drive-name" aria-label="File name" autocomplete="off" autocapitalize="sentences">
     <button id="drive-save-here" type="submit">Save here</button>
   </form>
+</section>
+
+<section id="glyphs" role="dialog" aria-modal="true" aria-label="All characters" hidden>
+  <div id="glyph-groups"></div>
+  <div id="glyph-list"></div>
 </section>
 
 <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>

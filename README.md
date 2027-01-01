@@ -2,11 +2,13 @@
 
 A clean text editor for Android that formats markdown as you write.
 
-- **Formatted lines.** Markdown signs are hidden. Put the cursor on a formatted line and tap the pencil beside it to see and edit its markdown. Leaving the line formats it again.
-- **Icons beside the line** for everything that acts on it: edit its markdown, open a link, choose where a link goes, collapse or expand a heading. Rock remembers the collapsed headings of each file.
+- **Formatted lines.** Markdown signs are hidden. Put the cursor on a formatted line and tap the pencil beside it to see and edit its markdown. Leaving the line formats it again. What you type is formatted at once.
+- **Icons beside the line** for everything that acts on it: edit its markdown, open a link, choose where a link goes.
+- **Headings** collapse with the `-` at their right, and expand with the `+`. Rock remembers the collapsed headings of each file.
 - **Links** to the web, `[site](https://example.com)`, to files, `[plan](../Work/plan.md)`, and to a heading in the same file, `[budget](#budget)`. Type `[text](` and tap the link icon to choose a file or a heading.
-- **Tabs** at the top. A `*` marks a file with unsaved changes.
-- **The bar at the bottom:** line number and number of lines, undo, redo, search, save, and save as. Search ignores case and accents.
+- **Files save themselves** about 2 seconds after you stop typing. A `*` marks a file with changes still to save. If saving isn't possible, or the file changed somewhere else, the save icon gets a red mark and nothing is overwritten.
+- **Tabs** at the top.
+- **The bar at the bottom:** line number and number of lines, undo, redo, search, special characters, save, and save as. Search ignores case and accents.
 - **Google Drive**, inside the app: open a file, save a new one, link to one. You edit a copy on the phone, so the internet is never needed to write.
 - **Menu** at the top left, with recent files, local files, Google Drive and *New file*.
 - Code blocks with colors, checkboxes, emoji without colors, light and dark themes. Unsaved text is still there if Android closes the app.
@@ -61,7 +63,8 @@ Or open the folder in Android Studio and press Run: the built editor is already 
 | `web/src/links.js` | Link paths |
 | `web/src/drive.js` | Google Drive requests, copies and syncing |
 | `web/src/browser.js` | The Google Drive screen |
-| `web/fonts` | The emoji font, made from [Noto Emoji](https://fonts.google.com/noto/specimen/Noto+Emoji) |
+| `web/src/characters.js` | The special characters |
+| `web/fonts` | Fonts for emoji and special characters, made from [Noto](https://fonts.google.com/noto), and the scripts that make them |
 | `web/test` | Tests, run in Chrome as on a phone: `npm test` |
 | `app/src/main/java` | The Android side: files, Google sign-in, back button, remembered tabs |
 | `app/src/main/assets/www` | The built editor. Don't edit it by hand |

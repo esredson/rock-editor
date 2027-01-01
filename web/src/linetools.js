@@ -4,6 +4,7 @@ import { Facet } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { icon } from "./dom.js";
+import { canCollapse, folding } from "./folding.js";
 
 export const lineActions = Facet.define();
 const EACH = 36;
@@ -32,9 +33,11 @@ export const lineTools = ViewPlugin.fromClass(class {
         if (!at) return null;
         const box = view.scrollDOM.getBoundingClientRect(), text = view.contentDOM.getBoundingClientRect();
         const scroll = view.scrollDOM.scrollTop, middle = (at.top + at.bottom) / 2 - box.top + scroll;
-        // A stack that would leave the screen moves up.
-        const top = Math.max(0, Math.min(middle - EACH / 2, scroll + box.height - actions.length * EACH - 4));
-        return { actions, top: at.top > box.bottom ? middle : top, left: text.right - box.left };
+        // The first icon stands beside the line, the others below it, or above it at the end of the screen.
+        const top = middle - EACH / 2, rest = (actions.length - 1) * EACH;
+        const up = rest > 0 && top + EACH + rest > scroll + box.height && top - rest >= scroll;
+        const beside = !!state.field(folding, false) && canCollapse(state, line); // a heading has its "-" there already
+        return { actions, beside, up, top: up ? top - rest : top, left: text.right - box.left };
       },
       write: (m) => {
         this.box.hidden = !m;
@@ -42,6 +45,8 @@ export const lineTools = ViewPlugin.fromClass(class {
         this.box.style.top = `${m.top}px`;
         this.box.style.left = `${m.left}px`;
         this.actions = m.actions;
+        this.box.classList.toggle("beside", m.beside);
+        this.box.classList.toggle("up", m.up);
         const look = m.actions.map((a) => `${a.icon}|${a.label}|${!!a.on}`).join("\n");
         if (look === this.look) return;
         this.look = look;

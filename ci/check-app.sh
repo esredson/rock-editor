@@ -147,7 +147,17 @@ expect "1/1"
 screen 3-search
 tap "Close search"
 
-# A new file is saved through Android's file picker, then again directly.
+# Special characters
+tap "Special characters"
+expect "All characters"
+tap "→"
+expect "Hello→"
+screen 3-characters
+tap "Undo"
+tap "Special characters"
+expect 'text="Hello"'
+
+# A new file is saved through Android's file picker.
 tap "Save"
 expect "On this phone"
 tap "On this phone"
@@ -156,28 +166,27 @@ screen 4-picker
 tap "[Ss][Aa][Vv][Ee]"
 file_has "Hello"
 expect "Close Hello.md"
+
+# From then on it saves itself.
 tap "Hello"
 "$adb" shell input keyevent KEYCODE_MOVE_END
 "$adb" shell input text "Rock"
-expect "Hello.md, changed"
-tap "Undo"
-sleep 1
-tap "Redo"
-expect "HelloRock"
-tap "Save"
 file_has "HelloRock"
+
+# Leaving right after typing saves too.
+"$adb" shell input text "1"
+"$adb" shell input keyevent KEYCODE_HOME
+file_has "HelloRock1"
 
 # Rock may still write the file after a restart.
 sleep 2
 "$adb" shell am force-stop "$app"
 "$adb" shell am start -W -n "$app/.MainActivity"
-expect "HelloRock"
-tap "HelloRock"
+expect "HelloRock1"
+tap "HelloRock1"
 "$adb" shell input keyevent KEYCODE_MOVE_END
 "$adb" shell input text "2"
-expect "Hello.md, changed"
-tap "Save"
-file_has "HelloRock2"
+file_has "HelloRock12"
 screen 5-saved
 tap "Menu"
 expect "Download"

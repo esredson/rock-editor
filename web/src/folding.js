@@ -1,6 +1,7 @@
 // Collapsing a heading hides everything under it, up to the next heading of the same or a higher level.
 import { EditorState, MapMode, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
+import { icon } from "./dom.js";
 
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*$/, FENCE = /^\s*(`{3,}|~{3,})/;
 
@@ -10,7 +11,12 @@ const nameOf = (title) => title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "")
 
 // All headings: { from, to } is the heading's line, "end" the end of the last text under it.
 // "key" finds the heading again in a later session: its level, its text, and which of its namesakes it is.
+const known = new WeakMap(); // the headings of a text, which never changes
 export function allHeadings(doc) {
+  if (!known.has(doc)) known.set(doc, readHeadings(doc));
+  return known.get(doc);
+}
+function readHeadings(doc) {
   const all = [], open = [], seen = new Map(), names = new Map();
   let fence = "", pos = 0, last = 0;
   const close = (level) => { while (open.length && open[open.length - 1].level >= level) { const h = open.pop(); h.end = Math.max(h.to, last); } };
@@ -46,30 +52,13 @@ export function headingFor(doc, link) {
 const toggleHeading = StateEffect.define();
 const setCollapsed = StateEffect.define();
 
-class More extends WidgetType {
-  eq() { return true; }
-  toDOM(view) {
-    const el = document.createElement("span");
-    el.className = "r-more";
-    el.setAttribute("role", "button");
-    el.setAttribute("aria-label", "Expand");
-    el.innerHTML = '<svg viewBox="0 0 24 12" aria-hidden="true"><path d="M6 6h.01M12 6h.01M18 6h.01"/></svg>';
-    el.addEventListener("mousedown", (e) => e.preventDefault());
-    el.addEventListener("click", (e) => {
-      e.preventDefault();
-      view.dispatch({ effects: toggleHeading.of(view.state.doc.lineAt(view.posAtDOM(el)).from) });
-    });
-    return el;
-  }
-  ignoreEvent() { return true; }
-}
-const more = Decoration.replace({ widget: new More() });
+const hide = Decoration.replace({});
 
 function build(doc, starts) {
   const collapsed = starts.length ? headings(doc).filter((h) => starts.includes(h.from)) : [];
   const ranges = [];
   for (const h of collapsed) if (!ranges.length || h.from > ranges[ranges.length - 1].end) ranges.push(h);
-  return { collapsed, ranges, hidden: Decoration.set(ranges.map((h) => more.range(h.to, h.end))) };
+  return { collapsed, ranges, hidden: Decoration.set(ranges.map((h) => hide.range(h.to, h.end))) };
 }
 
 export const folding = StateField.define({
@@ -121,15 +110,64 @@ export const collapsing = [folding, guard];
 // The position to use instead of one at the end of hidden text.
 export const beforeHidden = (state, pos) => state.field(folding).ranges.find((h) => h.end === pos)?.to ?? pos;
 
-// "+" or "-" beside a heading that has something under it.
-export function foldAction(state, line) {
-  if (!HEADING.test(line.text) || !headings(state.doc).some((h) => h.from === line.from)) return [];
-  const collapsed = state.field(folding).collapsed.some((h) => h.from === line.from);
-  return [{
-    icon: collapsed ? "plus" : "minus", label: collapsed ? "Expand this heading" : "Collapse this heading",
-    run: (view) => view.dispatch({ effects: toggleHeading.of(line.from) }),
-  }];
+export const canCollapse = (state, line) => headings(state.doc).some((h) => h.from === line.from);
+
+function toggle(view, from) {
+  const h = headings(view.state.doc).find((x) => x.from === from);
+  if (!h) return;
+  const { anchor, head } = view.state.selection.main, hides = (p) => p > h.to && p <= h.end;
+  const closing = !view.state.field(folding).collapsed.some((x) => x.from === from);
+  view.dispatch({
+    effects: toggleHeading.of(from),
+    // A cursor in the text that gets hidden moves up to the heading.
+    selection: closing && (hides(anchor) || hides(head)) ? { anchor: h.to } : undefined,
+  });
 }
+
+// The "-" or "+" at the right of every heading that has something under it.
+export const foldButtons = ViewPlugin.fromClass(class {
+  constructor(view) {
+    this.view = view;
+    this.box = view.scrollDOM.appendChild(document.createElement("div"));
+    this.box.className = "fold-buttons";
+    this.box.addEventListener("mousedown", (e) => e.preventDefault()); // leaves the cursor and the keyboard alone
+    this.box.addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (button) toggle(view, Number(button.dataset.from));
+    });
+    this.place();
+  }
+  update(u) { if (u.docChanged || u.geometryChanged || u.viewportChanged || u.transactions.length) this.place(); }
+  place() {
+    this.view.requestMeasure({
+      key: this,
+      read: (view) => {
+        const { state, viewport } = view, { collapsed, ranges } = state.field(folding);
+        const box = view.scrollDOM.getBoundingClientRect(), left = view.contentDOM.getBoundingClientRect().right - box.left;
+        const seen = [];
+        for (const h of headings(state.doc)) {
+          if (h.to < viewport.from || h.from > viewport.to || ranges.some((r) => h.from > r.to && h.from <= r.end)) continue;
+          const at = view.coordsAtPos(h.from, 1);
+          if (!at) continue;
+          seen.push({ from: h.from, title: h.title, closed: collapsed.some((c) => c.from === h.from), left, top: (at.top + at.bottom) / 2 - box.top + view.scrollDOM.scrollTop });
+        }
+        return seen;
+      },
+      write: (seen) => {
+        while (this.box.children.length > seen.length) this.box.lastChild.remove();
+        seen.forEach((h, i) => {
+          const b = this.box.children[i] || this.box.appendChild(Object.assign(document.createElement("button"), { type: "button" }));
+          b.style.transform = `translate(${h.left}px, ${h.top}px)`;
+          b.dataset.from = h.from;
+          const look = h.closed ? "plus" : "minus";
+          if (b.className !== look) { b.className = look; b.replaceChildren(icon(look)); }
+          b.setAttribute("aria-label", `${h.closed ? "Expand" : "Collapse"} ${h.title}`);
+        });
+      },
+    });
+  }
+  destroy() { this.box.remove(); }
+});
 
 export const collapsedKeys = (state) => state.field(folding, false)?.collapsed.map((h) => h.key) || [];
 export const withCollapsed = (state, keys) =>

@@ -93,6 +93,7 @@ export async function phone(options = {}) {
     type: async (t) => { await page.keyboard.type(t); await page.waitForTimeout(80); },
     key: async (k) => { await page.keyboard.press(k); await page.waitForTimeout(80); },
     tool: (label) => page.locator(`.line-tools button[aria-label^="${label}"]`),
+    fold: (label) => page.locator(`.fold-buttons button[aria-label="${label}"]`),
     place: () => page.locator("#place").innerText(),
     lines: () => page.evaluate(() => [...document.querySelectorAll(".cm-line")].map((l) => l.innerText.replace(/\n$/, ""))),
     // Taps the end of the visible text of a line.

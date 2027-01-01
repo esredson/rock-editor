@@ -38,14 +38,26 @@ const tests = {
     for (const want of ["a **b**", "a ", "a"]) { await p.key("Backspace"); assert.equal(await p.doc(), want); }
     return p;
   },
-  async "markdown stays visible while it is typed"() {
+  async "typed markdown is formatted at once, without entering markdown mode"() {
     const p = await phone({ session: session("") });
+    const first = async () => (await p.lines())[0];
     await p.page.locator(".cm-content").tap();
-    await p.type("# Hi **you**");
-    assert.equal(await p.page.locator(".cm-line").first().innerText(), "# Hi **you**");
+    await p.type("#");
+    assert.equal(await first(), "#"); // still visible: it isn't a heading yet
+    await p.type("# Hi **yo");
+    assert.equal(await first(), "Hi **yo");
+    await p.type("u**");
+    assert.equal(await first(), "Hi you");
+    await p.type(" [a](b.md) `c` x");
+    assert.equal(await first(), "Hi you a c x");
+    assert.equal(await p.page.locator(".r-raw").count(), 0);
     await p.key("Enter");
-    assert.equal(await p.page.locator(".cm-line").first().innerText(), "Hi you");
-    await p.type("- a");
+    await p.key("Enter");
+    await p.type("-");
+    assert.equal((await p.lines())[2], "-");
+    await p.type(" ");
+    assert.equal((await p.lines())[2], "•");
+    await p.type("a");
     await p.key("Enter");
     await p.type("b");
     await p.key("Enter");
@@ -53,10 +65,34 @@ const tests = {
     await p.type("```js");
     await p.key("Enter");
     await p.type("let a = 1;");
-    assert.equal(await p.doc(), "# Hi **you**\n- a\n- b\n```js\nlet a = 1;\n```");
+    const text = "## Hi **you** [a](b.md) `c` x\n\n- a\n- b\n```js\nlet a = 1;\n```";
+    assert.equal(await p.doc(), text);
     await p.key("ArrowDown");
     await p.type("after");
-    assert.equal(await p.doc(), "# Hi **you**\n- a\n- b\n```js\nlet a = 1;\n```\nafter");
+    assert.equal(await p.doc(), text + "\nafter");
+    assert.equal(await p.page.locator(".r-raw").count(), 0);
+    await p.tool("Edit").waitFor({ state: "hidden" });
+    return p;
+  },
+  async "a dash typed under some text doesn't make it a heading"() {
+    const p = await phone({ session: session("text") });
+    await p.tapEnd("text");
+    await p.key("Enter");
+    await p.type("- ");
+    assert.equal(await p.page.locator(".r-h").count(), 0);
+    await p.type("item");
+    assert.deepEqual(await p.lines(), ["text", "•item"]);
+    return p;
+  },
+  async "completing a link in the middle of its text leaves the cursor after it"() {
+    const p = await phone({ session: session("[x(b.md) y") });
+    await p.page.locator(".cm-content").tap();
+    await p.key("Home");
+    await p.key("ArrowRight");
+    await p.key("ArrowRight");
+    await p.type("]");
+    await p.type("!");
+    assert.equal(await p.doc(), "[x](b.md)! y");
     return p;
   },
   async "a phone keyboard composes words inside formatted text"() {
@@ -72,7 +108,7 @@ const tests = {
     await cdp.send("Input.insertText", { text: "*x*" });
     await p.page.waitForTimeout(150);
     assert.equal(await p.doc(), "## A **big** day now\n*x*");
-    assert.equal(await p.page.locator(".cm-line").nth(1).innerText(), "*x*");
+    assert.equal(await p.page.locator(".cm-line").nth(1).innerText(), "x");
     return p;
   },
   async "tapping a file in the menu, tabs and headings all switch place"() {
@@ -165,7 +201,7 @@ const tests = {
     await p.page.locator("#sheet .row").nth(2).tap();
     assert.match(await p.doc(), /\]\(#notes-1\)\n/);
     await p.page.locator(".r-h1").tap();
-    await p.tool("Collapse").tap();
+    await p.fold("Collapse Início & fim").tap();
     await p.tapEnd("Início & fim");
     await p.tool("Go to Notes").tap();
     assert.equal(await p.place(), "14/16");
@@ -216,7 +252,51 @@ const tests = {
     await one.close();
     const p = await phone({ session: kept, files: { [a]: "x" } });
     assert.equal(await p.doc(), "xyz");
+    await p.page.waitForFunction((u) => fake.files[u] === "xyz", a); // and goes to its file
+    return p;
+  },
+  async "local files save themselves after a pause, and when leaving"() {
+    const a = S + "a.md";
+    const p = await phone({ session: session("x", { uri: a, name: "a.md" }), files: { [a]: "x" } });
+    await p.tapEnd("x");
+    await p.type("y");
     assert.equal((await p.tab()).replace(/\s/g, ""), "a.md*");
+    assert.equal(await p.fake((u) => fake.files[u], a), "x");
+    await p.page.waitForFunction((u) => fake.files[u] === "xy" && document.querySelector("#save").disabled, a, { timeout: 5000 });
+    assert.equal((await p.tab()).trim(), "a.md");
+    await p.type("z");
+    await p.fake(() => Rock.flush());
+    await p.page.waitForFunction((u) => fake.files[u] === "xyz", a, { timeout: 1000 });
+    await p.type("!"); // closing the tab asks nothing any more
+    await p.page.locator(".close").tap();
+    await p.page.waitForFunction(() => document.querySelector(".tab.on").innerText.includes("Untitled"));
+    assert.equal(await p.fake((u) => fake.files[u], a), "xyz!");
+    assert.equal(await p.page.locator("#sheet").isVisible(), false);
+    return p;
+  },
+  async "a file that can't save itself says so and never overwrites a newer one"() {
+    const a = S + "a.md";
+    const p = await phone({ session: session("x", { uri: a, name: "a.md" }), files: { [a]: "x" } });
+    await p.tapEnd("x");
+    await p.type("y");
+    await p.fake((u) => { fake.files[u] = "theirs"; }, a);
+    await p.page.locator("#save.failed").waitFor();
+    assert.match(await p.page.locator("#toast").innerText(), /changed outside Rock/);
+    await p.type("z");
+    await p.page.waitForTimeout(2500);
+    assert.equal(await p.fake((u) => fake.files[u], a), "theirs");
+    await p.page.locator("#save").tap();
+    await p.page.getByText("Save my version").tap();
+    await p.page.waitForFunction((u) => fake.files[u] === "xyz", a);
+    await p.fake(() => { fake.readOnly = true; });
+    await p.tapEnd("xyz");
+    await p.type("1");
+    await p.page.locator("#save.failed").waitFor();
+    await p.page.locator("#save").tap();
+    await p.page.getByText("Can't save a.md").waitFor();
+    await p.page.getByText("Cancel").tap();
+    await p.page.locator("#save.failed").waitFor();
+    assert.equal(await p.doc(), "xyz1");
     return p;
   },
   async "a file changed elsewhere is not overwritten silently"() {
@@ -280,12 +360,18 @@ const tests = {
     const boxes = await p.page.evaluate(() => ["#find", "#bar"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()));
     assert.equal(boxes[0].bottom, boxes[1].top);
     for (const want of ["2/4", "3/4", "4/4"]) { await p.page.locator("#find-next").tap(); assert.equal(await count(), want); }
-    assert.equal(await p.line("site").innerText(), "[site](https://pao.com)");
+    assert.equal(await p.line("site").innerText(), "site"); // its text stands for the address
+    assert.equal(await p.page.locator(".r-found-now").innerText(), "site");
     assert.equal(await p.place(), "7/9");
     await p.key("Enter");
     assert.equal(await count(), "1/4");
     await p.page.locator("#find-prev").tap();
     assert.equal(await count(), "4/4");
+    await p.page.locator("#find-close").tap();
+    await p.type("!"); // writing goes on after the link, and its address is whole
+    assert.match(await p.doc(), /\[site\]\(https:\/\/pao\.com\)!\n/);
+    await p.page.locator("#search").tap();
+    await p.type("pao");
     await p.type("z");
     assert.equal(await count(), "0/0");
     assert.equal(await p.fake(() => Rock.back()), true);
@@ -322,33 +408,76 @@ const tests = {
     return p;
   },
 
+  async "special characters come from the bar and the full list"() {
+    const p = await phone({ session: session("ab") });
+    await p.tapEnd("ab");
+    await p.page.locator("#chars-open").tap();
+    const [chars, bar] = await p.page.evaluate(() => ["#chars", "#bar"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()));
+    assert.equal(chars.bottom, bar.top);
+    await p.page.locator("#chars-recent button", { hasText: "•" }).tap();
+    await p.page.locator("#chars-recent button", { hasText: "•" }).tap();
+    assert.equal(await p.doc(), "ab••");
+    await p.page.locator("#chars-all").tap();
+    await p.page.locator("#glyph-groups").getByText("Greek").tap();
+    await p.page.waitForFunction(() => document.querySelector("#glyph-groups [aria-current=true]").innerText === "Greek");
+    await p.page.locator("#glyph-list").getByRole("button", { name: "λ", exact: true }).tap();
+    assert.equal(await p.doc(), "ab••λ");
+    assert.equal(await p.page.locator("#glyphs").isVisible(), false);
+    assert.equal(await p.page.evaluate(() => document.activeElement.className.includes("cm-content")), true);
+    assert.deepEqual((await p.page.locator("#chars-recent button").allInnerTexts()).slice(0, 3), ["λ", "•", "→"]);
+    await p.page.locator("#chars-all").tap();
+    assert.equal(await p.fake(() => Rock.back()), true);
+    assert.equal(await p.page.locator("#glyphs").isVisible(), false);
+    await p.page.locator("#search").tap(); // one bar at a time
+    assert.equal(await p.page.locator("#chars").isVisible(), false);
+    await p.doc();
+    const kept = await p.fake(() => fake.session);
+    await p.close();
+    const q = await phone({ session: kept });
+    await q.page.locator("#chars-open").tap();
+    assert.equal(await q.page.locator("#chars-recent button").first().innerText(), "λ");
+    return q;
+  },
+  async "the bottom bar fits a narrow phone"() {
+    const p = await phone({ width: 340, session: session("x\n".repeat(12345)) });
+    const [place, undo] = await p.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector("#place")); return [r.getBoundingClientRect().right, document.querySelector("#undo").getBoundingClientRect().left]; });
+    assert.ok(place <= undo, `${place} ${undo}`);
+    assert.ok(await p.page.evaluate(() => document.querySelector("#save-as").getBoundingClientRect().right <= innerWidth));
+    return p;
+  },
+
   /* ---------- headings ---------- */
 
   async "a heading collapses and expands, and nothing hidden gets lost"() {
     const text = "# A\n\na1\n\n## B\n\nb1\n\n```\n# not a heading\n```\n\n# C\n\nc1";
     const p = await phone({ session: session(text) });
-    await p.tapEnd("A");
-    await p.tool("Collapse").tap();
+    const all = () => p.page.locator(".fold-buttons button").evaluateAll((b) => b.map((x) => x.ariaLabel));
+    assert.deepEqual(await all(), ["Collapse A", "Collapse B", "Collapse C"]); // without any cursor
+    await p.fold("Collapse A").tap();
+    assert.equal(await p.page.evaluate(() => document.activeElement === document.body), true); // no keyboard
     assert.deepEqual(await p.lines(), ["A", "", "C", "", "c1"]);
+    await p.fold("Expand A").waitFor();
+    assert.deepEqual(await all(), ["Expand A", "Collapse C"]);
+    await p.tapEnd("A");
     await p.type("!"); // typing in the heading works as usual
     assert.match(await p.doc(), /^# A!\n\na1/);
     await p.key("Delete"); // would delete what is hidden: expands instead
     assert.equal((await p.lines()).length, 15);
     assert.match(await p.doc(), /^# A!\n\na1/);
-    await p.tool("Collapse").tap();
+    await p.fold("Collapse A!").tap();
     await p.key("ArrowDown");
     assert.equal(await p.place(), "12/15");
     await p.key("Backspace");
     assert.equal((await p.lines()).length, 15);
     assert.equal(await p.doc(), text.replace("# A", "# A!"));
-    await p.tapEnd("A!");
-    await p.tool("Collapse").tap();
+    await p.tapEnd("b1"); // the cursor moves up when its text gets hidden
+    await p.fold("Collapse A!").tap();
+    assert.equal(await p.place(), "1/15");
     await p.key("Enter"); // a new line under the heading shows what is there
     assert.equal(await p.doc(), text.replace("# A", "# A!\n"));
     assert.equal((await p.lines()).length, 16);
-    await p.tapEnd("C");
-    await p.tool("Collapse").tap();
-    await p.page.locator(".r-more").tap();
+    await p.fold("Collapse C").tap();
+    await p.fold("Expand C").tap();
     assert.equal((await p.lines()).length, 16);
     await p.tapEnd("c1");
     assert.equal(await p.page.locator(".line-tools").isVisible(), false);
@@ -357,7 +486,7 @@ const tests = {
   async "the cursor passes over collapsed text"() {
     const p = await phone({ session: session("# A\n\na1\n\n# C\n\nc1") });
     await p.tapEnd("A");
-    await p.tool("Collapse").tap();
+    await p.fold("Collapse A").tap();
     await p.key("ArrowRight");
     assert.equal(await p.place(), "4/7");
     await p.key("ArrowLeft");
@@ -369,8 +498,7 @@ const tests = {
   async "collapsed headings are remembered for each file"() {
     const a = S + "a.md", b = S + "b.md", text = "# A\n\na1\n\n# A\n\na2\n\n## D\n\nd1";
     const one = await phone({ session: session(text, { uri: a, name: "a.md" }), files: { [a]: text, [b]: text } });
-    await one.page.locator(".cm-line").nth(4).tap();
-    await one.tool("Collapse").tap();
+    await one.fold("Collapse A").nth(1).tap();
     assert.deepEqual(await one.lines(), ["A", "", "a1", "", "A"]);
     await one.page.locator(".close").tap(); // also when its tab is closed
     await one.fake((u) => fake.picks.push(u), b);
@@ -391,7 +519,7 @@ const tests = {
   async "search expands a collapsed heading when the text is under it"() {
     const p = await phone({ session: session("# A\n\nfind me\n\n# C") });
     await p.tapEnd("A");
-    await p.tool("Collapse").tap();
+    await p.fold("Collapse A").tap();
     await p.page.locator("#search").tap();
     await p.type("find");
     assert.equal((await p.lines()).length, 5);

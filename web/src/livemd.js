@@ -5,7 +5,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemir
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { insertNewlineAndIndent } from "@codemirror/commands";
-import { beforeHidden, collapsing, foldAction } from "./folding.js";
+import { beforeHidden, collapsing, foldButtons } from "./folding.js";
 import { lineActions, lineTools } from "./linetools.js";
 import { hang } from "./hanging.js";
 
@@ -102,7 +102,7 @@ export function scan(state, from, to) {
       pos = line.to + 1;
     }
   };
-  const spaceAfter = (pos) => (doc.sliceString(pos, pos + 1) === " " ? pos + 1 : pos);
+  const spaceAfter = (pos) => (/[ \t]/.test(doc.sliceString(pos, pos + 1)) ? pos + 1 : pos);
 
   syntaxTree(state).iterate({
     from, to,
@@ -126,6 +126,8 @@ export function scan(state, from, to) {
       if (heading) {
         const signs = node.getChildren("HeaderMark");
         const start = lineFrom(node.from);
+        // While it is being typed, "#" alone stays visible, and so does a "-" under some text.
+        if (heading[1] === "ATX" ? spaceAfter(signs[0].to) === signs[0].to : signs[0].to - signs[0].from < 3) return;
         addLine(start, `r-h r-h${heading[2]}`);
         if (heading[1] === "ATX") {
           hide(signs[0].from, spaceAfter(signs[0].to), { block: true });
@@ -170,6 +172,7 @@ export function scan(state, from, to) {
       if (name === "ListMark") {
         const line = doc.lineAt(node.from);
         const item = node.parent;
+        if (spaceAfter(node.to) === node.to) return;
         let depth = 0;
         for (let p = item; p; p = p.parent) if (p.name === "ListItem") depth++;
         let start = node.from;
@@ -320,17 +323,14 @@ const keepCursorVisible = EditorState.transactionFilter.of((tr) => {
   return [tr, { selection: { anchor: steppingLeft ? beforeHidden(state, line.from - 1) : start }, sequential: true }];
 });
 
-// Typing markdown on a plain line keeps its signs visible until the cursor leaves the line.
-const typingStaysRaw = EditorState.transactionExtender.of((tr) => {
-  if (!tr.docChanged || !tr.isUserEvent("input.type")) return null;
-  const before = tr.startState, oldLine = before.doc.lineAt(before.selection.main.head);
-  if (before.field(rawLine) === oldLine.from || tr.newDoc.lines !== before.doc.lines) return null;
-  const head = tr.newSelection.main.head, newLine = tr.newDoc.lineAt(head);
-  if (!/[-#*_`~[\]<>+=\\.)]/.test(newLine.text)) return null;
-  const after = tr.state, found = scanLine(after, newLine);
-  const becameFormatted = found.formatted.has(newLine.from) && !isFormatted(before, oldLine);
-  const insideSigns = found.hides.some((h) => h.from < head && head < h.to);
-  return becameFormatted || insideSigns ? { effects: setRawLine.of(newLine.from) } : null;
+// Typed signs hide at once when they complete some formatting. If that happens around the cursor, as
+// with the "]" of "[x](y)", the cursor moves out of them.
+const leaveSigns = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent("input.type") || !tr.newSelection.main.empty) return tr;
+  const head = tr.newSelection.main.head, line = tr.newDoc.lineAt(head);
+  if (tr.startState.field(rawLine) >= 0 || !/[*_`~[\]<>\\]/.test(line.text)) return tr;
+  const inside = scanLine(tr.state, line).hides.find((h) => h.from < head && head < h.to);
+  return inside ? [tr, { selection: { anchor: inside.to }, sequential: true }] : tr;
 });
 
 // Text typed on the hidden closing fence of a code block goes to the line below it.
@@ -418,11 +418,15 @@ export function toggleRaw(view) {
   view.focus();
 }
 
-// Whether markdown signs hide a part of this range.
-export const isHidden = (state, from, to) => {
+// For text inside hidden signs, such as a link's address: what the reader sees instead, and the
+// position after it. Null when the text itself is visible.
+export function shownFor(state, from, to) {
   const line = state.doc.lineAt(from);
-  return state.field(rawLine) !== line.from && scanLine(state, line).hides.some((h) => h.from < to && from < h.to);
-};
+  if (state.field(rawLine, false) === line.from) return null;
+  const found = scanLine(state, line), h = found.hides.find((x) => x.from < to && from < x.to);
+  if (!h) return null;
+  return h.group ? { from: h.group.inFrom, to: h.group.inTo, after: h.group.to } : { from: visibleStart(state, line, found), to: line.to, after: line.to };
+}
 
 // The pencil: shows the line's markdown, or finishes with it.
 function rawAction(state, line) {
@@ -432,6 +436,6 @@ function rawAction(state, line) {
 }
 
 export const liveMarkdown = [
-  rawLine, collapsing, livePlugin, lineTools, lineActions.of(rawAction), lineActions.of(foldAction), keepCursorVisible, typingStaysRaw, afterFence,
+  rawLine, collapsing, livePlugin, lineTools, foldButtons, lineActions.of(rawAction), keepCursorVisible, leaveSigns, afterFence,
   Prec.high(keymap.of([{ key: "Backspace", run: backspace }, { key: "Enter", run: enter }])),
 ];

@@ -3,7 +3,7 @@ import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { indentUnit } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { isHidden, liveMarkdown, rawLine, setRawLine } from "./livemd.js";
+import { liveMarkdown, rawLine, setRawLine, shownFor } from "./livemd.js";
 import { allHeadings, collapsedKeys, folding, headingFor, withCollapsed } from "./folding.js";
 import { lineActions } from "./linetools.js";
 import { forgetWidths, hangPlain } from "./hanging.js";
@@ -11,6 +11,7 @@ import { nextMatch, search, searchCount, setSearch, showMatch } from "./search.j
 import { codeColors, extensionOf, isMarkdown, isTextFile, languageFor, languages } from "./languages.js";
 import { baseName, driveId, isWeb, linkAt, linkTo, placeOf, resolveLink, targetBeingTyped } from "./links.js";
 import { host, ask as call } from "./host.js";
+import { CHARACTERS, FIRST_CHARACTERS } from "./characters.js";
 import { WELCOME } from "./welcome.js";
 import { $, el, icon } from "./dom.js";
 import { fromDisk, toDisk } from "./text.js";
@@ -20,6 +21,7 @@ import { browse, browserBack, setupHelp, startBrowser } from "./browser.js";
 /* ---------- open files ---------- */
 
 let tabs = [], active = null, recents = [], view, nextId = 1;
+let usedChars = []; // the special characters used last, newest first
 let collapsed = {}; // the collapsed headings of every file, by its address
 
 const syntax = new Compartment();
@@ -197,11 +199,45 @@ async function pickAndOpen() {
 
 /* ---------- saving ---------- */
 
+// Files on the phone save themselves after a pause in the typing. This never asks anything: when it
+// isn't safe, the save icon gets a red mark, and tapping it explains.
+const AFTER_TYPING = 2000, AT_MOST = 15000;
+
+function saveSoon(tab) {
+  if (!tab.uri || copyOf(tab) || tab.problem) return;
+  tab.since ||= Date.now();
+  clearTimeout(tab.timer);
+  tab.timer = setTimeout(() => autosave(tab), Math.max(0, Math.min(AFTER_TYPING, tab.since + AT_MOST - Date.now())));
+}
+
+async function autosave(tab) {
+  clearTimeout(tab.timer);
+  tab.since = 0;
+  if (!tab.uri || copyOf(tab) || tab.problem || tab.saving || !tabs.includes(tab) || !isChanged(tab)) return;
+  tab.saving = true;
+  try {
+    const disk = await call("read", tab.uri);
+    if (!disk.error && !toText(fromDisk(disk.text).text).eq(tab.saved)) tab.problem = "changed";
+    else if (!(await store(tab, tab.uri))) tab.problem = "denied";
+  } finally {
+    tab.saving = false;
+  }
+  if (tab.problem && tab.told !== tab.problem) toast(tab.problem === "changed" ? `${tab.name} changed outside Rock. Tap the save icon to choose a version.` : `${tab.name} can't be saved here. Tap the save icon.`);
+  tab.told = tab.problem;
+  drawTabs();
+  if (!tab.problem && isChanged(tab)) saveSoon(tab); // typed meanwhile
+}
+
+const idle = async (tab) => { while (tab.saving) await new Promise((done) => setTimeout(done, 30)); };
+
 async function save(tab) {
-  if (!tab || tab.saving) return false;
+  if (!tab) return false;
   if (copyOf(tab)) return syncNow(tab);
   if (!tab.uri) return saveAs(tab);
+  await idle(tab);
+  clearTimeout(tab.timer);
   tab.saving = true;
+  tab.problem = "";
   try {
     // Someone else may have changed the file since it was opened.
     const disk = await call("read", tab.uri);
@@ -209,8 +245,9 @@ async function save(tab) {
       const choice = await question(`${tab.name} changed outside Rock`, "The file is no longer the one you opened. Which version do you want to keep?", [
         ["mine", "Save my version", true], ["theirs", "Load the other version"], ["", "Cancel"],
       ]);
-      if (choice === "theirs") { replaceText(tab, fromDisk(disk.text).text); drawTabs(); remember(); }
-      if (choice !== "mine") return false;
+      if (choice === "theirs") { replaceText(tab, fromDisk(disk.text).text); remember(); }
+      if (!choice) tab.problem = "changed";
+      if (choice !== "mine") { drawTabs(); return false; }
     }
     return await write(tab, tab.uri);
   } finally {
@@ -218,17 +255,28 @@ async function save(tab) {
   }
 }
 
-async function write(tab, uri) {
+// Writes the text. False when that isn't possible.
+async function store(tab, uri) {
   const text = textOf(tab);
   const result = await call("write", uri, toDisk(text, tab.eol), tab.charset);
-  if (result.error) {
+  if (result.error) return false;
+  tab.charset = result.charset || tab.charset;
+  tab.saved = toText(text);
+  tab.problem = "";
+  remember();
+  return true;
+}
+
+async function write(tab, uri) {
+  if (!(await store(tab, uri))) {
+    if (tab.uri === uri) tab.problem = "denied";
+    drawTabs();
     const again = await question(`Can't save ${tab.name}`, "Rock may only read this file, or its folder is gone. You can keep your text as a new file.", [
       ["as", "Save as a new file", true], ["", "Cancel"],
     ]);
+    tab.saving = false; // saving there is over; saveAs starts again
     return again ? saveAs(tab) : false;
   }
-  tab.charset = result.charset || tab.charset;
-  tab.saved = toText(text);
   if (tab.uri === uri) noteRecent(tab);
   drawTabs();
   remember();
@@ -272,6 +320,8 @@ const suggestedName = (tab) => {
 async function saveAs(tab) {
   const where = await question("Where do you want to save it?", "", [["phone", "On this phone", true], ["drive", "In Google Drive"], ["", "Cancel"]]);
   const old = copyOf(tab);
+  await idle(tab);
+  clearTimeout(tab.timer);
   let saved = false;
   if (where === "phone") saved = await saveOnPhone(tab);
   if (where === "drive") saved = await saveInDrive(tab);
@@ -280,6 +330,7 @@ async function saveAs(tab) {
     if (old.problem === "gone") recents = recents.filter((r) => r.uri !== `gdrive:${old.id}`);
     if (tab.uri !== `gdrive:${old.id}`) drive.forget(old.id);
   }
+  tab.problem = "";
   noteRecent(tab);
   drawTabs();
   flush();
@@ -309,6 +360,10 @@ async function saveInDrive(tab) {
 
 async function closeTab(tab) {
   const copy = copyOf(tab);
+  if (!copy && tab.uri) {
+    await idle(tab);
+    await autosave(tab);
+  }
   if (copy && isChanged(tab)) { // nothing is lost: the copy stays and keeps syncing
     drive.keep(copy);
     drive.sync(copy.id).then(() => { if (copy.problem) toast(`${copy.name} isn't synced yet. It's in the menu, with its changes.`); });
@@ -365,8 +420,10 @@ function drawSave() {
   if (button.dataset.icon !== kind) { button.replaceChildren(icon(kind)); button.dataset.icon = kind; }
   if (copy) button.dataset.sync = copy.running || copy.problem ? drive.stateOf(copy) : active.changed ? "waiting" : "synced";
   else delete button.dataset.sync;
-  button.setAttribute("aria-label", copy ? SYNC_LABEL[button.dataset.sync] : "Save");
-  button.disabled = !active || (!copy && !active.changed);
+  const failed = copy ? button.dataset.sync === "failed" : !!active?.problem;
+  button.classList.toggle("failed", failed);
+  button.setAttribute("aria-label", copy ? SYNC_LABEL[button.dataset.sync] : failed ? "Not saved. See why" : "Save");
+  button.disabled = !active || (!copy && !active.changed && !failed);
 }
 
 function onUpdate(u) {
@@ -374,6 +431,7 @@ function onUpdate(u) {
     if (active && isChanged(active) !== active.changed) drawTabs();
     const copy = copyOf(active);
     if (copy && !replacing) drive.edited(copy);
+    if (!copy && active?.changed) saveSoon(active);
     remember();
   }
   if (u.startState.field(folding, false) !== u.state.field(folding, false)) remember();
@@ -405,6 +463,7 @@ function drawCount() {
 }
 
 function openSearch() {
+  closeChars();
   const { state } = view, sel = state.selection.main, chosen = state.sliceDoc(sel.from, sel.to);
   searchFrom = sel.from;
   $("find").hidden = false;
@@ -417,10 +476,12 @@ function openSearch() {
 
 function closeSearch() {
   if ($("find").hidden) return false;
-  const typing = document.activeElement === $("find-text");
+  const typing = document.activeElement === $("find-text"), sel = view.state.selection.main;
+  // A match in hidden text can't stay selected: typing would replace what isn't seen.
+  const shown = !sel.empty && isMarkdown(active.name) ? shownFor(view.state, sel.from, sel.to) : null;
   $("find").hidden = true;
   $("search").setAttribute("aria-expanded", "false");
-  view.dispatch({ effects: setSearch.of("") });
+  view.dispatch({ effects: setSearch.of(""), selection: shown ? { anchor: shown.after } : undefined });
   if (typing) view.focus(); // the keyboard stays, and writing goes on at the match
   return true;
 }
@@ -428,7 +489,7 @@ function closeSearch() {
 function searchText() {
   view.dispatch({ effects: setSearch.of($("find-text").value) });
   const match = nextMatch(view.state, searchFrom, 1);
-  if (match) goToMatch(match);
+  if (match) showMatch(view, match);
 }
 
 function searchStep(direction) {
@@ -436,13 +497,75 @@ function searchStep(direction) {
   const match = nextMatch(view.state, direction > 0 && !sel.empty ? sel.from + 1 : sel.from, direction);
   if (!match) return;
   searchFrom = match.from;
-  goToMatch(match);
+  showMatch(view, match);
 }
 
-// A match in a hidden part, such as a link's address, shows its line's markdown.
-function goToMatch(match) {
-  const hidden = isMarkdown(active.name) && isHidden(view.state, match.from, match.to);
-  showMatch(view, match, hidden ? [setRawLine.of(view.state.doc.lineAt(match.from).from)] : []);
+/* ---------- special characters ---------- */
+
+const MOST_CHARS = 24;
+
+function openChars() {
+  closeSearch();
+  $("chars").hidden = false;
+  $("chars-open").setAttribute("aria-expanded", "true");
+  drawChars();
+}
+
+function closeChars() {
+  if ($("chars").hidden) return false;
+  $("chars").hidden = true;
+  $("chars-open").setAttribute("aria-expanded", "false");
+  return true;
+}
+
+const charButton = (c, run) => el("button", { type: "button", textContent: c, onclick: () => run(c) });
+
+// The order changes only when the bar opens, so that a character tapped twice stays under the finger.
+function drawChars() {
+  const shown = [...usedChars, ...FIRST_CHARACTERS.filter((c) => !usedChars.includes(c))].slice(0, MOST_CHARS);
+  $("chars-recent").replaceChildren(...shown.map((c) => charButton(c, insertChar)));
+  $("chars-recent").scrollLeft = 0;
+}
+
+function insertChar(c) {
+  usedChars = [c, ...usedChars.filter((x) => x !== c)].slice(0, MOST_CHARS);
+  const { from, to } = view.state.selection.main;
+  const type = () => view.state.update({ ...view.state.replaceSelection(c), userEvent: "input.type", scrollIntoView: true });
+  if (!view.state.facet(EditorView.inputHandler).some((handle) => handle(view, from, to, c, type))) view.dispatch(type());
+  view.focus();
+  remember();
+}
+
+function openGlyphs() {
+  view.contentDOM.blur();
+  if (!$("glyph-list").children.length) {
+    const sections = CHARACTERS.map(([name, list]) => el("section", {}, el("h3", { textContent: name }),
+      el("div", {}, ...list.map((c) => charButton(c, (x) => { closeGlyphs(); insertChar(x); drawChars(); })))));
+    $("glyph-list").append(...sections);
+    $("glyph-groups").append(...sections.map((section, i) => el("button", {
+      type: "button", textContent: CHARACTERS[i][0], onclick: () => { $("glyph-list").scrollTop = section.offsetTop; },
+    })));
+    const mark = () => {
+      const { scrollTop, clientHeight, scrollHeight } = $("glyph-list");
+      const now = scrollTop + clientHeight >= scrollHeight - 2 ? sections.length - 1 : sections.filter((x) => x.offsetTop <= scrollTop + 40).length - 1;
+      [...$("glyph-groups").children].forEach((b, i) => {
+        if (b.getAttribute("aria-current") === String(i === now)) return;
+        b.setAttribute("aria-current", String(i === now));
+        if (i === now) $("glyph-groups").scrollLeft = b.offsetLeft - 60;
+      });
+    };
+    $("glyph-list").onscroll = mark;
+    setTimeout(mark);
+  }
+  $("glyphs").hidden = false;
+  scrim(true);
+}
+
+function closeGlyphs() {
+  if ($("glyphs").hidden) return false;
+  $("glyphs").hidden = true;
+  scrim(false);
+  return true;
 }
 
 /* ---------- links ---------- */
@@ -518,7 +641,7 @@ function insertLink(url, name) {
   ]);
   view.dispatch({
     changes, selection: { anchor: changes.mapPos(after, 1) },
-    effects: setRawLine.of(state.doc.lineAt(from).from), userEvent: "input.complete", scrollIntoView: true,
+    userEvent: "input.complete", scrollIntoView: true,
   });
   view.focus();
 }
@@ -659,7 +782,7 @@ function flush() {
   tabs.forEach(noteCollapsed);
   collapsed = Object.fromEntries(Object.entries(collapsed).slice(-1000));
   host.saveSession(JSON.stringify({
-    v: 1, active: tabs.indexOf(active), recents, collapsed,
+    v: 1, active: tabs.indexOf(active), recents, collapsed, chars: usedChars,
     tabs: tabs.map((t) => (copyOf(t) ? { uri: t.uri, name: t.name, cursor: stateOf(t).selection.main.head } : {
       uri: t.uri, name: t.name, charset: t.charset, eol: t.eol, cursor: stateOf(t).selection.main.head,
       text: textOf(t), saved: isChanged(t) ? t.saved.toString() : undefined,
@@ -668,11 +791,19 @@ function flush() {
   }));
 }
 
+// Rock goes to the background: nothing waits for a pause any more.
+function leave() {
+  flush();
+  tabs.forEach(autosave);
+}
+
 // Files changed elsewhere while Rock was away are read again, unless they have changes here.
 async function refresh() {
   syncDrive();
   for (const tab of [...tabs]) {
-    if (!tab.uri || copyOf(tab) || tab.saving || isChanged(tab)) continue;
+    if (tab.problem === "denied") tab.problem = ""; // perhaps it works now
+    if (tab.uri && !copyOf(tab) && isChanged(tab)) { await autosave(tab); continue; }
+    if (!tab.uri || copyOf(tab) || tab.saving) continue;
     const disk = await call("read", tab.uri);
     if (disk.error || isChanged(tab) || !tabs.includes(tab)) continue;
     const { text, eol } = fromDisk(disk.text);
@@ -727,6 +858,7 @@ function start() {
   if (session) {
     recents = session.recents || [];
     collapsed = session.collapsed || {};
+    usedChars = session.chars || [];
     for (const t of session.tabs || []) {
       const id = t.uri?.startsWith("gdrive:") && t.uri.slice(7), copy = id && drive.copies.get(id);
       if (copy) addTab({ ...t, name: copy.name, text: copy.text, saved: copy.base });
@@ -750,6 +882,7 @@ function start() {
   for (const [id, name, run] of [
     ["undo", "undo", () => undo(view)], ["redo", "redo", () => redo(view)],
     ["search", "search", () => closeSearch() || openSearch()],
+    ["chars-open", "omega", () => closeChars() || openChars()], ["chars-all", "", openGlyphs],
     ["save", "", () => save(active)], ["save-as", "saveas", () => saveAs(active)],
     ["find-prev", "up", () => searchStep(-1)], ["find-next", "down", () => searchStep(1)], ["find-close", "close", closeSearch],
   ]) {
@@ -757,17 +890,18 @@ function start() {
     $(id).onclick = run;
     $(id).onmousedown = (e) => e.preventDefault(); // keeps the keyboard open
   }
+  $("chars-recent").onmousedown = (e) => e.preventDefault();
   $("find-text").oninput = searchText;
   $("find-text").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); searchStep(e.shiftKey ? -1 : 1); } };
   // Widths measured before the font arrived are wrong: measure and draw again.
   document.fonts.load("100px Hanken").then(() => { forgetWidths(); view.setState(view.state); drawBar(); }).catch(() => {});
-  $("scrim").onclick = () => (answer ? answer("") : closeMenu());
+  $("scrim").onclick = () => (answer ? answer("") : closeGlyphs() || closeMenu());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") back(); });
   // When the keyboard opens, keep the cursor above it.
   new ResizeObserver(() => {
     if (view.hasFocus || !$("find").hidden) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 }) });
   }).observe($("editor"));
-  document.addEventListener("visibilitychange", () => (document.hidden ? flush() : refresh()));
+  document.addEventListener("visibilitychange", () => (document.hidden ? leave() : refresh()));
   if (session) refresh();
   host.ready();
 }
@@ -779,10 +913,11 @@ function back() {
   if (answer) { answer(""); return true; }
   if (browserBack()) return true;
   if (closeMenu()) return true;
-  if (closeSearch()) return true;
+  if (closeGlyphs()) return true;
+  if (closeSearch() || closeChars()) return true;
   if (view.state.field(rawLine, false) >= 0) { view.dispatch({ effects: setRawLine.of(-1) }); return true; }
   return false;
 }
 
-Object.assign(window.Rock, { back, flush, setTheme, open: openUri, online: syncDrive });
+Object.assign(window.Rock, { back, flush: leave, setTheme, open: openUri, online: syncDrive });
 start();

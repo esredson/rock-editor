@@ -1,6 +1,7 @@
 // Finding text: a field with the matches, and their highlights.
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
+import { rawLine, shownFor } from "./livemd.js";
 
 const MOST = 9999;
 export const setSearch = StateEffect.define();
@@ -32,12 +33,17 @@ const isCurrent = (m, sel) => m.from === sel.from && m.to === sel.to;
 
 const highlights = ViewPlugin.fromClass(class {
   constructor(view) { this.build(view); }
-  update(u) { if (u.viewportChanged || u.selectionSet || u.startState.field(field) !== u.state.field(field)) this.build(u.view); }
+  update(u) { if (u.viewportChanged || u.selectionSet || u.docChanged || u.startState.field(field) !== u.state.field(field) ||
+      u.startState.field(rawLine, false) !== u.state.field(rawLine, false)) this.build(u.view); }
   build({ state, viewport }) {
-    const sel = state.selection.main;
-    this.decorations = Decoration.set(state.field(field).matches
-      .filter((m) => m.to >= viewport.from && m.from <= viewport.to)
-      .map((m) => Decoration.mark({ class: isCurrent(m, sel) ? "r-found r-found-now" : "r-found" }).range(m.from, m.to)));
+    const sel = state.selection.main, marks = [], markdown = state.field(rawLine, false) !== undefined;
+    for (const m of state.field(field).matches) {
+      if (m.to < viewport.from || m.from > viewport.to) continue;
+      const now = isCurrent(m, sel), shown = now && markdown ? shownFor(state, m.from, m.to) : null;
+      const { from, to } = shown || m;
+      if (from < to) marks.push(Decoration.mark({ class: now ? "r-found r-found-now" : "r-found" }).range(from, to));
+    }
+    this.decorations = Decoration.set(marks, true);
   }
 }, { decorations: (v) => v.decorations });
 

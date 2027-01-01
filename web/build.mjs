@@ -14,7 +14,7 @@ await cp(from("src/index.html"), out + "index.html");
 
 // The emoji font is used only for emoji, so the list of its characters comes along.
 const range = /unicode-range:([^;]+)/.exec(await readFile(from("node_modules/@fontsource-variable/noto-emoji/wght.css"), "utf8"))[1];
-await writeFile(out + "app.css", `@font-face{font-family:"Rock Emoji";src:url(fonts/emoji.woff2);font-weight:300 700;unicode-range:U+FE0F,${range.replace(/\s+/g, "")}}\n`
+await writeFile(out + "app.css", `@font-face{font-family:"Rock Emoji";src:url(fonts/emoji.woff2);font-weight:300 700;font-display:block;unicode-range:U+FE0F,${range.replace(/\s+/g, "")}}\n`
   + await readFile(from("src/style.css"), "utf8"));
 await cp(from("fonts/emoji.woff2"), out + "fonts/emoji.woff2");
 await cp(from("fonts/emoji-LICENSE.txt"), out + "fonts/emoji-LICENSE.txt");

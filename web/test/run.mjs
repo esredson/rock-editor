@@ -160,10 +160,8 @@ const tests = {
     await p.key("ArrowDown");
     await p.key("End");
     await p.tool("Edit").tap();
-    await p.key("ArrowLeft");
-    await p.type("#"); // in the address
-    await p.key("Backspace");
     await p.tool("Link to").tap();
+    await p.page.getByText("A heading in this file").tap();
     await p.page.locator("#sheet .row").nth(2).tap();
     assert.match(await p.doc(), /\]\(#notes-1\)\n/);
     await p.page.locator(".r-h1").tap();
@@ -171,6 +169,13 @@ const tests = {
     await p.tapEnd("Início & fim");
     await p.tool("Go to Notes").tap();
     assert.equal(await p.place(), "14/16");
+    // with "#" typed, the headings come at once
+    await p.tapEnd("last");
+    await p.key("Enter");
+    await p.type("[see](#");
+    await p.tool("Link to").tap();
+    await p.page.locator("#sheet .row").nth(1).tap();
+    assert.match(await p.doc(), /\n\[see\]\(#notes\)$/);
     return p;
   },
   async "web links open outside, and other files in their own app"() {

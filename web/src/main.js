@@ -472,7 +472,8 @@ async function chooseLinkTarget() {
   const others = recents.filter((r) => r.uri !== tab.uri);
   const close = others.filter((r) => q && r.name.toLowerCase().includes(q));
   const files = (close.length ? close : others).slice(0, 4);
-  let choice = typed.startsWith("#") && headings.length ? "heading" : await question("Where should the link go?", "", [
+  const startedHeading = typed.startsWith("#") && !linkAt(view.state, view.state.selection.main.head);
+  let choice = startedHeading && headings.length ? "heading" : await question("Where should the link go?", "", [
     ["phone", "A file on this phone", "row", "folder"], ["drive", "A Google Drive file", "row", "cloud"],
     ...(headings.length ? [["heading", "A heading in this file", "row", "heading"]] : []),
     ...files.map((r, i) => [String(i), r.name, "row", "file"]), ["", "Cancel"],

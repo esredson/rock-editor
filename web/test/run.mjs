@@ -424,21 +424,25 @@ const tests = {
     return p;
   },
   async "emoji have no colors"() {
-    const p = await phone({ session: session("😀 ❤️ ☀️ 1️⃣ 🇧🇷 👨‍👩‍👧 **🚀** `⚠️`") });
+    const all = ["😀", "❤️", "☀️", "1️⃣", "🇧🇷", "👨‍👩‍👧", "👍🏽", "✅", "**🚀**", "`⚠️`", "# 🎉", "- ☕", "❤", "✔️"];
+    const p = await phone({ session: session(all.join("\n\n") + "\n\nend") });
     await p.page.evaluate(() => document.fonts.load('20px "Rock Emoji"', "😀❤️"));
-    await p.page.waitForTimeout(300);
-    const png = (await p.page.locator(".cm-line").first().screenshot()).toString("base64");
-    const colorful = await p.page.evaluate(async (b) => {
-      const img = new Image(); img.src = "data:image/png;base64," + b; await img.decode();
-      const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d");
-      c.drawImage(img, 0, 0);
-      const d = c.getImageData(0, 0, img.width, img.height).data;
-      let n = 0, dark = 0;
-      for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); if (hi - lo > 40) n++; if (hi < 90) dark++; }
-      return { n, dark };
-    }, png);
-    assert.equal(colorful.n, 0);
-    assert.ok(colorful.dark > 300);
+    await p.page.waitForTimeout(500);
+    const wrong = [];
+    for (const [i, emoji] of all.entries()) {
+      const png = (await p.page.locator(".cm-line").nth(i * 2).screenshot()).toString("base64");
+      const { colored, dark } = await p.page.evaluate(async (b) => {
+        const img = new Image(); img.src = "data:image/png;base64," + b; await img.decode();
+        const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d");
+        c.drawImage(img, 0, 0);
+        const d = c.getImageData(0, 0, img.width, img.height).data;
+        let colored = 0, dark = 0;
+        for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); if (hi - lo > 40) colored++; if (hi < 90) dark++; }
+        return { colored, dark };
+      }, png);
+      if (colored > (emoji.startsWith("- ") ? 150 : 0) || dark < 40) wrong.push(`${emoji} ${colored}/${dark}`);
+    }
+    assert.deepEqual(wrong, [], `in Chrome ${p.page.context().browser().version()}`);
     return p;
   },
 

@@ -20,6 +20,11 @@ texts() { "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; 
 # Google Play services updates itself after the first start of a phone, and Android then closes the
 # apps that use it. Only for that reason (12, DEPENDENCY DIED), the app is started again.
 revive() {
+  if texts | grep -q "isn't responding"; then
+    texts | grep -oE "text=\"[^\"]*isn't responding\"" || true
+    if texts | grep -q "Rock Editor isn't responding"; then exit 1; fi
+    tap "Wait"
+  fi
   [ -z "$("$adb" shell pidof "$app")" ] || return 0
   ends | grep -A1 "process=$app" | grep -m1 reason | grep -q "reason=12 " || return 0
   echo "Google Play services restarted: starting the app again"
@@ -65,6 +70,11 @@ for _ in $(seq 24); do
   [ $same -ge 6 ] && break
   sleep 10
 done
+
+# The emulator's own launcher is often too slow at first, and its "isn't responding" dialog would
+# cover the app. This hides such dialogs; the last check still finds out if Rock stopped answering.
+"$adb" shell settings put global hide_error_dialogs 1
+"$adb" shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null || true
 
 "$adb" install -r "$1"
 "$adb" logcat -c || true # Android sometimes refuses, and it is only tidying

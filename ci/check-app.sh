@@ -47,8 +47,13 @@ expect_any() { # the same, for any of several texts
   screen failed; why; exit 1
 }
 tap() { # taps the middle of the element with this text or label
-  local b
-  b=$(texts | grep -oE "<node[^>]*(text|content-desc)=\"$1\"[^>]*>" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  local b=""
+  for _ in $(seq 10); do # the texts can be missing for a moment while the screen is drawn
+    b=$(texts | grep -oE "<node[^>]*(text|content-desc)=\"$1\"[^>]*>" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ' || true)
+    [ -n "$b" ] && break
+    sleep 1
+  done
+  if [ -z "$b" ]; then screen failed; why; echo "Nothing to tap: $1"; exit 1; fi
   read -r x1 y1 x2 y2 <<<"$b"
   "$adb" shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }

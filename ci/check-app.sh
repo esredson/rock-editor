@@ -6,12 +6,14 @@ app=com.esredson.rockeditor
 mkdir -p screens
 
 ends() { # why Android ended the app's processes, newest first
-  "$adb" shell dumpsys activity exit-info "$app" | grep -oE 'timestamp=[^p]*|process=[^ ]*|reason=.*|description=.*' | head -60
+  "$adb" shell dumpsys activity exit-info "$app" | grep -oE 'timestamp=[^p]*|process=[^ ]*|reason=.*|description=.*' | head -60 || true
 }
 why() { # what is on the screen, and what Android said about the app
   ends
-  texts | grep -oE '(package|text)="[^"]+"' | sort -u | head -30
-  "$adb" logcat -d | grep -E "$app|chromium|FATAL|lowmemory|ActivityTaskManager" | grep -v "D AndroidRuntime" | tail -60
+  texts | grep -oE '(package|text)="[^"]+"' | sort -u | head -30 || echo "(no texts on the screen)"
+  "$adb" shell uiautomator dump /sdcard/ui.xml || true
+  "$adb" shell dumpsys activity activities | grep -m1 ResumedActivity || true
+  "$adb" logcat -d | grep -E "$app|chromium|FATAL|lowmemory|ActivityTaskManager" | grep -v "D AndroidRuntime" | tail -60 || true
 }
 screen() { "$adb" exec-out screencap -p >"screens/$1.png"; }
 texts() { "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; "$adb" exec-out cat /sdcard/ui.xml; }
@@ -69,6 +71,11 @@ done
 "$adb" shell am start -W -n "$app/.MainActivity"
 expect "Welcome to Rock"
 screen 1-start
+for n in 1 2 3 4 5; do # the very first start, again
+  "$adb" shell pm clear "$app" >/dev/null
+  "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
+  expect "Welcome to Rock"
+done
 tap "Menu"
 expect "Recent files"
 screen 2-menu

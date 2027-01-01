@@ -46,6 +46,7 @@ jobs:
 
   # Starts the app on an Android emulator and checks that it shows and edits text.
   phone:
+    if: github.event_name == 'push'
     needs: apk
     runs-on: ubuntu-latest
     steps:
@@ -67,10 +68,10 @@ jobs:
           name: phone-screens
           path: screens
 
-  # Publishing a release on GitHub adds the APK to it.
+  # Publishing a release on GitHub adds the APK to it. Its commit was checked on the emulator when it was pushed.
   release:
     if: github.event_name == 'release'
-    needs: phone
+    needs: apk
     runs-on: ubuntu-latest
     permissions:
       contents: write

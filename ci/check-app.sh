@@ -5,6 +5,10 @@ adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
 app=com.esredson.rockeditor
 mkdir -p screens
 
+why() { # what is on the screen, and what Android said about the app
+  texts | grep -oE '(package|text)="[^"]+"' | sort -u | head -30
+  "$adb" logcat -d | grep -E "$app|chromium|FATAL|lowmemory|ActivityTaskManager" | grep -v "D AndroidRuntime" | tail -60
+}
 screen() { "$adb" exec-out screencap -p >"screens/$1.png"; }
 texts() { "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; "$adb" exec-out cat /sdcard/ui.xml; }
 expect() { # waits until the text is on the screen
@@ -12,7 +16,7 @@ expect() { # waits until the text is on the screen
     if texts | grep -qF "$1"; then echo "sees: $1"; return; fi
     sleep 2
   done
-  screen failed; texts; "$adb" logcat -d | grep -iE "$app|chromium|AndroidRuntime" | tail -60
+  screen failed; why
   echo "Not on the screen: $1"; exit 1
 }
 expect_any() { # the same, for any of several texts
@@ -20,7 +24,7 @@ expect_any() { # the same, for any of several texts
     if texts | grep -qE "$1"; then echo "sees one of: $1"; return; fi
     sleep 2
   done
-  screen failed; texts; exit 1
+  screen failed; why; exit 1
 }
 tap() { # taps the middle of the element with this text or label
   local b

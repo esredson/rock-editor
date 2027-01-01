@@ -477,11 +477,11 @@ function openSearch() {
 function closeSearch() {
   if ($("find").hidden) return false;
   const typing = document.activeElement === $("find-text"), sel = view.state.selection.main;
-  // A match in hidden text can't stay selected: typing would replace what isn't seen.
+  // The match doesn't stay selected, or the next letter would replace it: the cursor goes after it.
   const shown = !sel.empty && isMarkdown(active.name) ? shownFor(view.state, sel.from, sel.to) : null;
   $("find").hidden = true;
   $("search").setAttribute("aria-expanded", "false");
-  view.dispatch({ effects: setSearch.of(""), selection: shown ? { anchor: shown.after } : undefined });
+  view.dispatch({ effects: setSearch.of(""), selection: { anchor: shown ? shown.after : sel.to } });
   if (typing) view.focus(); // the keyboard stays, and writing goes on at the match
   return true;
 }

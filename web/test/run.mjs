@@ -523,6 +523,9 @@ const tests = {
     await p.page.locator("#search").tap();
     await p.type("find");
     assert.equal((await p.lines()).length, 5);
+    await p.page.locator("#find-close").tap();
+    await p.type("!"); // replaces nothing
+    assert.match(await p.doc(), /\nfind! me\n/);
     return p;
   },
 

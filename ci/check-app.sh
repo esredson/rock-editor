@@ -146,6 +146,7 @@ expect "Close search"
 expect "1/1"
 screen 3-search
 tap "Close search"
+"$adb" shell input keyevent KEYCODE_MOVE_END
 
 # Special characters
 tap "Special characters"

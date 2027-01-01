@@ -6,13 +6,13 @@ const tests = {
     const p = await phone({ files: {}, session: session("## My header here\n\nPlain") });
     const text = () => p.page.locator(".cm-line").first().innerText();
     assert.equal(await text(), "My header here");
-    assert.equal(await p.page.locator(".edit-line").isVisible(), false);
+    assert.equal(await p.page.locator(".line-tools").isVisible(), false);
     await p.tapEnd("My header");
-    await p.page.locator(".edit-line").tap();
+    await p.tool("Edit").tap();
     assert.equal(await text(), "## My header here");
     await p.tapEnd("Plain");
     assert.equal(await text(), "My header here");
-    assert.equal(await p.page.locator(".edit-line").isVisible(), false);
+    assert.equal(await p.page.locator(".line-tools").isVisible(), false);
     return p;
   },
   async "typing and deleting in a rendered line keeps the markdown whole"() {
@@ -133,26 +133,57 @@ const tests = {
     await p.tapEnd("x");
     await p.key("Enter");
     await p.type("[the plan](");
-    await p.page.locator("#link-bar").getByText("Local file").tap();
-    await p.page.waitForFunction(() => document.querySelector("#link-bar").innerText.includes("Open file"));
+    await p.tool("Link to a file").tap();
+    await p.page.getByText("A file on this phone").tap();
+    await p.tool("Open My plan (1).md").waitFor();
     assert.equal(await p.doc(), "x\n[the plan](../Work/My%20plan%20%281%29.md)");
-    await p.page.getByText("Open file").tap();
+    await p.tool("Open My plan").tap();
     await p.page.waitForFunction(() => document.querySelector(".tab.on").innerText.includes("plan"));
     assert.equal(await p.page.locator(".cm-line").first().innerText(), "The plan");
     assert.equal(await p.page.locator(".tab").count(), 2);
+    return p;
+  },
+  async "a link to a heading in the same file is chosen and followed"() {
+    const p = await phone({ session: session("x\n\n# Início & **fim**\n\ntext\n\n## Notes\n\n```\n# code\n```\n\n## Notes\n\nlast") });
+    await p.tapEnd("x");
+    await p.key("Enter");
+    await p.type("[](");
+    await p.tool("Link to").tap();
+    await p.page.getByText("A heading in this file").tap();
+    assert.deepEqual(await p.page.locator("#sheet .row").allInnerTexts(), ["Início & fim", "Notes", "Notes"]);
+    await p.page.locator("#sheet .row").first().tap();
+    assert.match(await p.doc(), /^x\n\[Início & fim\]\(#início--fim\)\n/);
+    await p.tool("Go to Início & fim").tap();
+    assert.equal(await p.place(), "4/16");
+    // an existing link is changed, here to the second of two equal headings, which is then collapsed away
+    await p.tapEnd("x");
+    await p.key("ArrowDown");
+    await p.key("End");
+    await p.tool("Edit").tap();
+    await p.key("ArrowLeft");
+    await p.type("#"); // in the address
+    await p.key("Backspace");
+    await p.tool("Link to").tap();
+    await p.page.locator("#sheet .row").nth(2).tap();
+    assert.match(await p.doc(), /\]\(#notes-1\)\n/);
+    await p.page.locator(".r-h1").tap();
+    await p.tool("Collapse").tap();
+    await p.tapEnd("Início & fim");
+    await p.tool("Go to Notes").tap();
+    assert.equal(await p.place(), "14/16");
     return p;
   },
   async "web links open outside, and other files in their own app"() {
     const a = S + "a.md", pdf = S + "b.pdf";
     const p = await phone({ session: session("[site](https://a.b/c)\n[doc](b.pdf)\n[gone](c.md)", { uri: a, name: "a.md" }), files: { [a]: "[site](https://a.b/c)\n[doc](b.pdf)\n[gone](c.md)", [pdf]: "" } });
     await p.tapEnd("site");
-    await p.page.getByText("Open link").tap();
+    await p.tool("Open a.b/c").tap();
     await p.tapEnd("doc");
-    await p.page.getByText("Open file").tap();
+    await p.tool("Open b.pdf").tap();
     await p.page.waitForFunction(() => fake.external.length === 2);
     assert.deepEqual(await p.fake(() => fake.external), [["https://a.b/c", ""], [pdf, "application/pdf"]]);
     await p.tapEnd("gone");
-    await p.page.getByText("Open file").tap();
+    await p.tool("Open c.md").tap();
     await p.page.getByText("Find c.md").waitFor();
     return p;
   },
@@ -211,6 +242,203 @@ const tests = {
     await p.page.waitForFunction(() => document.querySelector("#save").disabled);
     assert.equal(await p.tab(), "b.md");
     assert.equal(await p.fake((u) => fake.files[u], b), "xy");
+    return p;
+  },
+
+  /* ---------- the bottom bar ---------- */
+
+  async "the bar shows the line, undoes and redoes, and keeps the keyboard"() {
+    const p = await phone({ session: session("one\ntwo\nthree") });
+    assert.equal(await p.place(), "1/3");
+    assert.equal(await p.page.locator("#undo").isDisabled(), true);
+    await p.tapEnd("two");
+    assert.equal(await p.place(), "2/3");
+    await p.type("x");
+    await p.page.locator("#undo").tap();
+    assert.equal(await p.doc(), "one\ntwo\nthree");
+    await p.page.locator("#redo").tap();
+    assert.equal(await p.doc(), "one\ntwox\nthree");
+    assert.equal(await p.page.evaluate(() => document.activeElement.className.includes("cm-content")), true);
+    const [find, bar, editor] = await p.page.evaluate(() => ["#find", "#bar", "#editor"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()));
+    assert.equal(bar.bottom, await p.page.evaluate(() => innerHeight));
+    assert.equal(bar.top, editor.bottom);
+    assert.equal(find.height, 0);
+    return p;
+  },
+  async "search finds without accents, steps around, and reaches hidden text"() {
+    const p = await phone({ session: session("# Pão\n\npao e PÃO\n\n## Under\n\n[site](https://pao.com)\n\nend") });
+    await p.page.locator("#search").tap();
+    await p.type("pao");
+    const count = () => p.page.locator("#find-count").innerText();
+    assert.equal(await count(), "1/4");
+    assert.equal(await p.page.locator(".r-found").count(), 3); // the fourth is in a hidden address
+    const boxes = await p.page.evaluate(() => ["#find", "#bar"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()));
+    assert.equal(boxes[0].bottom, boxes[1].top);
+    for (const want of ["2/4", "3/4", "4/4"]) { await p.page.locator("#find-next").tap(); assert.equal(await count(), want); }
+    assert.equal(await p.line("site").innerText(), "[site](https://pao.com)");
+    assert.equal(await p.place(), "7/9");
+    await p.key("Enter");
+    assert.equal(await count(), "1/4");
+    await p.page.locator("#find-prev").tap();
+    assert.equal(await count(), "4/4");
+    await p.type("z");
+    assert.equal(await count(), "0/0");
+    assert.equal(await p.fake(() => Rock.back()), true);
+    assert.equal(await p.page.locator("#find").isVisible(), false);
+    assert.equal(await p.page.locator(".r-found").count(), 0);
+    return p;
+  },
+  async "save as keeps the first file and goes on in the new one"() {
+    const a = S + "a.md", b = S + "b.md";
+    const p = await phone({ session: session("x", { uri: a, name: "a.md" }), files: { [a]: "x" } });
+    await p.tapEnd("x");
+    await p.type("y");
+    await p.fake((u) => fake.picks.push(u), b);
+    await p.page.locator("#save-as").tap();
+    await p.page.getByText("On this phone").tap();
+    await p.page.waitForFunction(() => document.querySelector(".tab.on").innerText.includes("b.md"));
+    assert.deepEqual(await p.fake(() => Object.values(fake.files)), ["x", "xy"]);
+    return p;
+  },
+  async "save as of a Drive file leaves the first one in Drive and in the menu"() {
+    const p = await opened("x");
+    await p.synced("synced");
+    await p.page.locator("#save-as").tap();
+    await p.page.getByText("In Google Drive").tap();
+    await p.page.locator("#drive-name").fill("b.md");
+    await p.page.locator(".row", { hasText: "a.md" }).waitFor();
+    await p.page.locator("#drive-save-here").tap();
+    await p.page.waitForFunction(() => document.querySelector(".tab.on").innerText.includes("b.md"));
+    await p.synced("synced");
+    assert.equal(await p.remote("a"), "x");
+    assert.equal(await p.remote("new1"), "x");
+    await p.page.locator("#menu-open").tap();
+    assert.match(await p.page.locator("#recent").innerText(), /b\.md[^]*a\.md/);
+    return p;
+  },
+
+  /* ---------- headings ---------- */
+
+  async "a heading collapses and expands, and nothing hidden gets lost"() {
+    const text = "# A\n\na1\n\n## B\n\nb1\n\n```\n# not a heading\n```\n\n# C\n\nc1";
+    const p = await phone({ session: session(text) });
+    await p.tapEnd("A");
+    await p.tool("Collapse").tap();
+    assert.deepEqual(await p.lines(), ["A", "", "C", "", "c1"]);
+    await p.type("!"); // typing in the heading works as usual
+    assert.match(await p.doc(), /^# A!\n\na1/);
+    await p.key("Delete"); // would delete what is hidden: expands instead
+    assert.equal((await p.lines()).length, 15);
+    assert.match(await p.doc(), /^# A!\n\na1/);
+    await p.tool("Collapse").tap();
+    await p.key("ArrowDown");
+    assert.equal(await p.place(), "12/15");
+    await p.key("Backspace");
+    assert.equal((await p.lines()).length, 15);
+    assert.equal(await p.doc(), text.replace("# A", "# A!"));
+    await p.tapEnd("A!");
+    await p.tool("Collapse").tap();
+    await p.key("Enter"); // a new line under the heading shows what is there
+    assert.equal(await p.doc(), text.replace("# A", "# A!\n"));
+    assert.equal((await p.lines()).length, 16);
+    await p.tapEnd("C");
+    await p.tool("Collapse").tap();
+    await p.page.locator(".r-more").tap();
+    assert.equal((await p.lines()).length, 16);
+    await p.tapEnd("c1");
+    assert.equal(await p.page.locator(".line-tools").isVisible(), false);
+    return p;
+  },
+  async "the cursor passes over collapsed text"() {
+    const p = await phone({ session: session("# A\n\na1\n\n# C\n\nc1") });
+    await p.tapEnd("A");
+    await p.tool("Collapse").tap();
+    await p.key("ArrowRight");
+    assert.equal(await p.place(), "4/7");
+    await p.key("ArrowLeft");
+    assert.equal(await p.place(), "1/7");
+    await p.type("x");
+    assert.match(await p.doc(), /^# Ax\n\na1/);
+    return p;
+  },
+  async "collapsed headings are remembered for each file"() {
+    const a = S + "a.md", b = S + "b.md", text = "# A\n\na1\n\n# A\n\na2\n\n## D\n\nd1";
+    const one = await phone({ session: session(text, { uri: a, name: "a.md" }), files: { [a]: text, [b]: text } });
+    await one.page.locator(".cm-line").nth(4).tap();
+    await one.tool("Collapse").tap();
+    assert.deepEqual(await one.lines(), ["A", "", "a1", "", "A"]);
+    await one.page.locator(".close").tap(); // also when its tab is closed
+    await one.fake((u) => fake.picks.push(u), b);
+    await openMenu(one, "#open-file");
+    await one.page.waitForFunction(() => document.querySelector(".tab.on").innerText.includes("b.md"));
+    assert.equal((await one.lines()).length, 11);
+    await one.doc();
+    const kept = await one.fake(() => fake.session);
+    await one.close();
+    // changed elsewhere in the meantime: the same heading is found again
+    const p = await phone({ session: kept, files: { [a]: "new first line\n\n" + text, [b]: text } });
+    await p.fake((u) => fake.picks.push(u), a);
+    await openMenu(p, "#open-file");
+    await p.page.waitForFunction(() => document.querySelector(".tab.on").innerText.includes("a.md"));
+    assert.deepEqual(await p.lines(), ["new first line", "", "A", "", "a1", "", "A"]);
+    return p;
+  },
+  async "search expands a collapsed heading when the text is under it"() {
+    const p = await phone({ session: session("# A\n\nfind me\n\n# C") });
+    await p.tapEnd("A");
+    await p.tool("Collapse").tap();
+    await p.page.locator("#search").tap();
+    await p.type("find");
+    assert.equal((await p.lines()).length, 5);
+    return p;
+  },
+
+  /* ---------- looks ---------- */
+
+  async "wrapped rows keep the indentation of their line"() {
+    const long = " word".repeat(30).trim();
+    const p = await phone({ session: session([`    \u200b${long}`, `- ${long}`, `  - ${long}`, `> ${long}`, "```", `      ${long}`, `\t\t${long}`, "```", long].join("\n")) });
+    await p.page.evaluate(() => document.fonts.ready);
+    await p.page.waitForTimeout(200);
+    const starts = () => p.page.evaluate(() => [...document.querySelectorAll(".cm-line")].map((line) => {
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), rows = new Map();
+      for (let n; (n = walk.nextNode());) for (const m of n.data.matchAll(/word/g)) {
+        const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + 4);
+        const b = r.getBoundingClientRect(); if (!rows.has(Math.round(b.top))) rows.set(Math.round(b.top), b.left);
+      }
+      return [...rows.values()];
+    }));
+    const check = (all) => all.forEach((rows, i) => { if (rows.length) assert.ok(rows.length > 2 && rows.every((x) => Math.abs(x - rows[0]) < 1.5), `line ${i + 1}: ${rows}`); });
+    check(await starts());
+    await p.page.locator(".cm-line").nth(2).tap(); // also in markdown mode
+    await p.tool("Edit").tap();
+    await p.page.waitForTimeout(100);
+    check(await starts());
+    return p;
+  },
+  async "wrapped rows keep their indentation in code files"() {
+    const a = S + "a.js", text = `    ${"word ".repeat(40)}\n\t${"word ".repeat(40)}`;
+    const p = await phone({ session: session(text, { uri: a, name: "a.js" }), files: { [a]: text } });
+    const same = await p.page.evaluate(() => [...document.querySelectorAll(".cm-line")].map((l) => { const s = getComputedStyle(l); return parseFloat(s.paddingLeft) > 20 && parseFloat(s.paddingLeft) === -parseFloat(s.textIndent); }));
+    assert.deepEqual(same, [true, true]);
+    return p;
+  },
+  async "emoji have no colors"() {
+    const p = await phone({ session: session("😀 ❤️ ☀️ 1️⃣ 🇧🇷 👨‍👩‍👧 **🚀** `⚠️`") });
+    await p.page.evaluate(() => document.fonts.load('20px "Rock Emoji"', "😀❤️"));
+    await p.page.waitForTimeout(300);
+    const png = (await p.page.locator(".cm-line").first().screenshot()).toString("base64");
+    const colorful = await p.page.evaluate(async (b) => {
+      const img = new Image(); img.src = "data:image/png;base64," + b; await img.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d");
+      c.drawImage(img, 0, 0);
+      const d = c.getImageData(0, 0, img.width, img.height).data;
+      let n = 0, dark = 0;
+      for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); if (hi - lo > 40) n++; if (hi < 90) dark++; }
+      return { n, dark };
+    }, png);
+    assert.equal(colorful.n, 0);
+    assert.ok(colorful.dark > 300);
     return p;
   },
 
@@ -339,12 +567,12 @@ const tests = {
     await p.tapEnd("x");
     await p.key("Enter");
     await p.type("[plan](");
-    await p.page.locator("#link-bar").getByText("Google Drive").tap();
+    await p.tool("Link to a file").tap();
+    await p.page.locator("#sheet").getByText("A Google Drive file").tap();
     await p.page.getByText("Plan.md").tap();
-    await p.page.locator("#link-bar").getByText("Open file").waitFor();
+    await p.tool("Open Plan.md").waitFor();
     assert.equal(await p.doc(), "x\n[plan](https://drive.google.com/file/d/b/view)");
-    assert.match(await p.page.locator("#link-bar").innerText(), /Plan\.md/);
-    await p.page.getByText("Open file").tap();
+    await p.tool("Open Plan.md").tap();
     await p.synced("synced");
     assert.equal(await p.page.locator(".cm-line").first().innerText(), "The plan");
     return p;

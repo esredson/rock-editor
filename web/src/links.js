@@ -75,14 +75,18 @@ export function placeOf(uri) {
   return "Shared file";
 }
 
-// The link the cursor touches: { url, label }.
+// The link the cursor touches: its range, its url, and where the url is. "bare" is an address without [text].
 export function linkAt(state, pos) {
   for (const side of [-1, 1]) {
     for (let n = syntaxTree(state).resolveInner(pos, side); n; n = n.parent) {
-      const isBare = n.name === "URL" && !/^(Link|Image|LinkReference|Autolink)$/.test(n.parent?.name);
-      if (!isBare && !/^(Link|Image|Autolink)$/.test(n.name)) continue;
-      const u = isBare ? n : n.getChild("URL");
-      if (u) return { url: state.sliceDoc(u.from, u.to), from: n.from, to: n.to };
+      if (n.name === "URL" && !/^(Link|Image|LinkReference|Autolink)$/.test(n.parent?.name)) {
+        return { url: state.sliceDoc(n.from, n.to), from: n.from, to: n.to, bare: true };
+      }
+      if (!/^(Link|Image|Autolink)$/.test(n.name)) continue;
+      const url = n.getChild("URL"), paren = n.getChildren("LinkMark").find((m) => state.sliceDoc(m.from, m.to) === "(");
+      if (!url && !paren) continue;
+      const urlFrom = url ? url.from : paren.to, urlTo = url ? url.to : paren.to;
+      return { url: state.sliceDoc(urlFrom, urlTo), from: n.from, to: n.to, urlFrom, urlTo, bare: n.name === "Autolink" };
     }
   }
   return null;

@@ -92,8 +92,12 @@ export async function phone(options = {}) {
     // Android delivers typing a moment later than a desktop browser does.
     type: async (t) => { await page.keyboard.type(t); await page.waitForTimeout(80); },
     key: async (k) => { await page.keyboard.press(k); await page.waitForTimeout(80); },
+    tool: (label) => page.locator(`.line-tools button[aria-label^="${label}"]`),
+    place: () => page.locator("#place").innerText(),
+    lines: () => page.evaluate(() => [...document.querySelectorAll(".cm-line")].map((l) => l.innerText.replace(/\n$/, ""))),
     // Taps the end of the visible text of a line.
     tapEnd: async (text) => {
+      await line(text).evaluate((el) => el.scrollIntoView({ block: "nearest" }));
       const box = await line(text).evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); const all = [...r.getClientRects()].filter((x) => x.width > 0); const b = all[all.length - 1]; return { x: b.right, y: (b.top + b.bottom) / 2 }; });
       await page.touchscreen.tap(box.x - 1, box.y);
       await page.waitForTimeout(80);

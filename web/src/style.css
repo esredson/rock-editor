@@ -7,13 +7,13 @@
 /* Quarry palette: white page, granite chrome, azurite for whatever you can act on. */
 :root{color-scheme:light;
   --page:#fff;--granite:#dfe3e5;--ink:#1d2327;--mute:#5f6a71;--hair:#d5dadd;--tint:#f2f4f5;
-  --azure:#2447c9;--azure-wash:#eaeefc;--on-azure:#fff;
+  --azure:#2447c9;--azure-wash:#eaeefc;--on-azure:#fff;--mark:#ffd34d;
   --str:#0c7256;--alarm:#d12c1f;--num:#a8431c;--fn:#7a3aa8;
   --f1:#f4f6f8;--f2:#c9d2ec;--f3:#93a5e2;--f4:#5b74d6;--f5:#2f4fc4;--sky:#dfe3e5;
-  --sans:Hanken,system-ui,sans-serif;--mono:JetBrains,ui-monospace,monospace}
+  --sans:Hanken,"Rock Emoji",system-ui,sans-serif;--mono:JetBrains,"Rock Emoji",ui-monospace,monospace}
 :root[data-theme=dark]{color-scheme:dark;
   --page:#1d2225;--granite:#121618;--ink:#e4e9eb;--mute:#98a4ab;--hair:#343c41;--tint:#272e32;
-  --azure:#a3b5ff;--azure-wash:#28304d;--on-azure:#121a3a;
+  --azure:#a3b5ff;--azure-wash:#28304d;--on-azure:#121a3a;--mark:#e0b33a;
   --str:#7fd0b1;--alarm:#ff6a5a;--num:#f0a07c;--fn:#cda6ef;
   --f1:#c3cff8;--f2:#8297dd;--f3:#566cc0;--f4:#3a4f9e;--f5:#2a3a78;--sky:#121618}
 
@@ -25,20 +25,10 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 :focus-visible{outline:2px solid var(--azure);outline-offset:-2px;border-radius:8px}
 svg{display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 
-/* top: menu, tabs, save */
-header{flex:none;display:flex;align-items:flex-end;height:50px;background:var(--granite)}
+/* top: menu and tabs */
+header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px;background:var(--granite)}
 .icon{flex:none;width:50px;height:50px;display:grid;place-items:center}
 .icon svg{width:23px;height:23px}
-#save{color:var(--azure);transition:color .15s}
-#save:disabled{color:var(--mute);opacity:.45}
-/* the same button for Google Drive files: in step, waiting, syncing, or failed */
-#save[data-sync]{position:relative}
-#save .tick{display:none;stroke-width:1.9}
-#save[data-sync=synced]{color:var(--mute)}
-#save[data-sync=synced] .tick{display:block}
-#save[data-sync=syncing] .turn{transform-origin:12px 12px;animation:turn 1.1s linear infinite}
-#save[data-sync=failed]::after{content:"!";position:absolute;right:6px;top:7px;width:17px;height:17px;border-radius:50%;background:var(--alarm);color:var(--granite);box-shadow:0 0 0 2px var(--granite);font:800 13px/17px var(--sans);text-align:center}
-@keyframes turn{to{transform:rotate(360deg)}}
 #tabs{flex:1;display:flex;height:42px;overflow-x:auto;scrollbar-width:none}
 #tabs::-webkit-scrollbar{display:none}
 .tab{flex:none;display:flex;align-items:center;max-width:210px;height:42px;border-radius:11px 11px 0 0;color:var(--mute)}
@@ -61,9 +51,24 @@ header{flex:none;display:flex;align-items:flex-end;height:50px;background:var(--
 .plain .cm-content{font:400 14px/1.65 var(--mono)}
 ::selection{background:color-mix(in srgb,var(--azure) 26%,transparent)}
 
-.edit-line{position:absolute;width:44px;height:44px;margin:-22px 0 0 1px;display:grid;place-items:center;color:var(--azure)}
-.edit-line svg{width:30px;height:30px;padding:6.500px;border-radius:9px;background:var(--azure-wash)}
-.edit-line.on svg{background:var(--azure);color:var(--on-azure)}
+/* small icons beside the line with the cursor */
+.line-tools{position:absolute;width:45px;margin-left:1px;z-index:1}
+.line-tools button{display:grid;place-items:center;width:45px;height:36px;color:var(--azure)}
+.line-tools svg{width:30px;height:30px;padding:5.5px;border-radius:9px;background:var(--azure-wash);stroke-width:1.9}
+.line-tools .on svg{background:var(--azure);color:var(--on-azure)}
+
+/* wrapped rows start where the line's text starts */
+.cm-line.r-hang{text-indent:calc(-1*var(--hang));padding-left:var(--hang)!important}
+.cm-line.r-hang.r-pre{padding-left:calc(14px + var(--hang))!important}
+.cm-line.r-hang.r-quote{padding-left:calc(15px + var(--hang))!important}
+
+/* collapsed headings and search matches */
+.r-more{display:inline-block;text-indent:0;margin-left:9px;vertical-align:middle;border-radius:7px;background:var(--azure-wash);color:var(--azure);position:relative;cursor:pointer}
+.r-more::after{content:"";position:absolute;inset:-12px -10px}
+.r-more svg{width:32px;height:17px;stroke-width:3}
+.r-found{background:color-mix(in srgb,var(--mark) 45%,transparent);border-radius:3px}
+.r-found-now{background:var(--mark);color:#1d2327}
+.r-found-now *{color:inherit!important}
 
 /* formatted lines */
 .r-h{font-weight:700;line-height:1.22;letter-spacing:-.012em;text-wrap:pretty}
@@ -107,13 +112,30 @@ header{flex:none;display:flex;align-items:flex-end;height:50px;background:var(--
 .c-sign{color:var(--mute)}
 .c-key{color:var(--azure)}.c-str{color:var(--str)}.c-num{color:var(--num)}.c-com{color:var(--mute);font-style:italic}.c-fn{color:var(--fn)}
 
-/* link bar, above the keyboard */
-#link-bar{flex:none;display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--hair);background:var(--page);overflow-x:auto;scrollbar-width:none}
-#link-bar button{flex:none;display:flex;align-items:center;gap:7px;max-width:230px;height:44px;padding:0 14px;border-radius:12px;background:var(--tint);font-size:15px;font-weight:500}
-#link-bar button.main{background:var(--azure);color:var(--on-azure)}
-#link-bar button span,#link-bar .where{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#link-bar .where{flex:1;color:var(--mute);font-size:15px;padding-left:6px}
-#link-bar svg{flex:none;width:19px;height:19px}
+/* thin bars above the keyboard */
+#bar,#find{flex:none;display:flex;align-items:center;height:42px;border-top:1px solid var(--hair);background:var(--page)}
+#bar button,#find button{flex:none;display:grid;place-items:center;height:100%;width:48px;color:var(--ink)}
+#bar button:disabled,#find button:disabled{color:var(--mute);opacity:.4}
+#bar svg,#find svg{width:22px;height:22px}
+#bar{padding-right:6px}
+#place{flex:1;padding-left:20px;font-size:14px;font-weight:500;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+#search[aria-expanded=true]{color:var(--azure)}
+#find{padding-right:6px}
+#find-text{flex:1;height:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:16px;padding:0 10px 0 20px}
+#find-text::placeholder{color:var(--mute);opacity:1}
+#find-count{flex:none;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+#find-count.none{color:var(--alarm)}
+#find button{width:44px}
+#find-close svg{width:18px;height:18px}
+#bar #save:not(:disabled){color:var(--azure);transition:color .15s}
+/* the same button for Google Drive files: in step, waiting, syncing, or failed */
+#save[data-sync]{position:relative}
+#save .tick{display:none;stroke-width:1.9}
+#bar #save[data-sync=synced]{color:var(--mute)}
+#save[data-sync=synced] .tick{display:block}
+#save[data-sync=syncing] .turn{transform-origin:12px 12px;animation:turn 1.1s linear infinite}
+#save[data-sync=failed]::after{content:"!";position:absolute;right:5px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--alarm);color:var(--page);box-shadow:0 0 0 2px var(--page);font:800 12px/16px var(--sans);text-align:center}
+@keyframes turn{to{transform:rotate(360deg)}}
 
 /* menu */
 #scrim{position:fixed;inset:0;z-index:5;background:#0d1113;opacity:0;pointer-events:none;transition:opacity .2s}
@@ -134,7 +156,7 @@ header{flex:none;display:flex;align-items:flex-end;height:50px;background:var(--
 #recent b{display:block;font-weight:550;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #recent small{display:block;font-size:14px;line-height:1.4;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #recent p{margin:4px 12px;font-size:15px;color:var(--mute)}
-#menu button:active,#link-bar button:not(.main):active{background:var(--azure-wash)}
+#menu button:active{background:var(--azure-wash)}
 
 #recent .alarm{color:var(--alarm);font-weight:600}
 
@@ -179,11 +201,16 @@ header{flex:none;display:flex;align-items:flex-end;height:50px;background:var(--
 #drive-save button:disabled{opacity:.5}
 
 /* questions and notices */
-#sheet{position:fixed;z-index:8;left:50%;bottom:0;width:min(100%,460px);transform:translateX(-50%);padding:24px 20px 20px;background:var(--page);border-radius:22px 22px 0 0}
+#sheet{max-height:min(86%,620px);overflow-y:auto;position:fixed;z-index:8;left:50%;bottom:0;width:min(100%,460px);transform:translateX(-50%);padding:24px 20px 20px;background:var(--page);border-radius:22px 22px 0 0}
 #sheet h2{margin:0 0 6px;font-size:20px;line-height:1.25;font-weight:700;overflow-wrap:anywhere}
 #sheet p{margin:0 0 18px;font-size:16px;line-height:1.5;color:var(--mute);overflow-wrap:anywhere}
-#sheet button{display:block;width:100%;height:50px;margin-top:8px;border-radius:14px;background:var(--tint);font-weight:600}
+#sheet button{display:flex;align-items:center;justify-content:center;width:100%;height:50px;margin-top:8px;border-radius:14px;background:var(--tint);font-weight:600}
+#sheet button.row{flex:none;justify-content:flex-start;min-height:48px;height:auto;margin:0;padding:6px 0;background:none;border-radius:12px;font-weight:550;text-align:left}
+#sheet button.row svg{flex:none;width:23px;height:23px;color:var(--azure)}
+#sheet button.row span{overflow-wrap:anywhere;line-height:1.3}
+#sheet button.row+button:not(.row){margin-top:12px}
+#sheet .level-1{font-weight:700!important}.level-3{padding-left:20px!important}.level-4,.level-5,.level-6{padding-left:40px!important}
 #sheet button.main{background:var(--azure);color:var(--on-azure)}
-#toast{position:fixed;z-index:9;left:50%;bottom:24px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);padding:12px 18px;border-radius:14px;background:var(--ink);color:var(--page);font-size:15px;line-height:1.4}
+#toast{position:fixed;z-index:9;left:50%;bottom:58px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);padding:12px 18px;border-radius:14px;background:var(--ink);color:var(--page);font-size:15px;line-height:1.4}
 @media(min-width:700px){#sheet{bottom:50%;transform:translate(-50%,50%);border-radius:22px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

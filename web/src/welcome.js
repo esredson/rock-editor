@@ -7,7 +7,7 @@ Write in plain text and **markdown** takes care of the looks. Tap this line, the
 - Headings that start with \`#\`
 - **Bold**, *italic*, ~~crossed out~~ and \`code\`
 - [Links to the web](https://commonmark.org/help/)
-- Links to your files: type \`[my notes](\` and choose one
+- Links to files and headings: type \`[my notes](\` and tap the link icon beside the line
 
 1. Numbered lists
 2. That keep counting for you

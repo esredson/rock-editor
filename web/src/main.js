@@ -1,9 +1,13 @@
 import { Compartment, EditorState, Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { indentUnit, syntaxTree } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
+import { indentUnit } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { liveMarkdown, rawLine, setRawLine } from "./livemd.js";
+import { isHidden, liveMarkdown, rawLine, setRawLine } from "./livemd.js";
+import { allHeadings, collapsedKeys, folding, headingFor, withCollapsed } from "./folding.js";
+import { lineActions } from "./linetools.js";
+import { forgetWidths, hangPlain } from "./hanging.js";
+import { nextMatch, search, searchCount, setSearch, showMatch } from "./search.js";
 import { codeColors, extensionOf, isMarkdown, isTextFile, languageFor, languages } from "./languages.js";
 import { baseName, driveId, isWeb, linkAt, linkTo, placeOf, resolveLink, targetBeingTyped } from "./links.js";
 import { host, ask as call } from "./host.js";
@@ -16,11 +20,12 @@ import { browse, browserBack, setupHelp, startBrowser } from "./browser.js";
 /* ---------- open files ---------- */
 
 let tabs = [], active = null, recents = [], view, nextId = 1;
+let collapsed = {}; // the collapsed headings of every file, by its address
 
 const syntax = new Compartment();
 const syntaxFor = (name) => {
-  if (isMarkdown(name)) return [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }), liveMarkdown];
-  return [EditorView.editorAttributes.of({ class: "plain" }), languageFor(name)?.support || []];
+  if (isMarkdown(name)) return [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }), liveMarkdown, lineActions.of(linkActions)];
+  return [EditorView.editorAttributes.of({ class: "plain" }), hangPlain, languageFor(name)?.support || []];
 };
 
 const makeState = (text, name, cursor = 0) => EditorState.create({
@@ -28,9 +33,11 @@ const makeState = (text, name, cursor = 0) => EditorState.create({
   selection: { anchor: Math.min(cursor, text.length) },
   extensions: [
     syntax.of(syntaxFor(name)),
-    codeColors, history(), indentUnit.of("  "), EditorView.lineWrapping,
+    codeColors, search, history(), indentUnit.of("  "), EditorView.lineWrapping,
     placeholder("Start writing"),
     keymap.of([
+      { key: "Mod-f", run: () => (openSearch(), true) },
+      { key: "Mod-Shift-s", run: () => (saveAs(active), true) },
       { key: "Mod-s", run: () => (save(active), true) },
       { key: "Mod-o", run: () => (pickAndOpen(), true) },
       { key: "Mod-n", run: () => (newFile(), true) },
@@ -46,8 +53,9 @@ const textOf = (tab) => stateOf(tab).doc.toString();
 const isChanged = (tab) => !stateOf(tab).doc.eq(tab.saved);
 const toText = (s) => Text.of(s.split("\n"));
 
-function addTab({ uri = null, name, text = "", saved = text, charset = "UTF-8", eol = "\n", cursor = 0 }) {
-  const tab = { id: nextId++, uri, name, charset, eol, saved: toText(saved), state: makeState(text, name, cursor), scroll: 0 };
+function addTab({ uri = null, name, text = "", saved = text, charset = "UTF-8", eol = "\n", cursor = 0, folds }) {
+  const state = withCollapsed(makeState(text, name, cursor), collapsed[uri] || folds);
+  const tab = { id: nextId++, uri, name, charset, eol, saved: toText(saved), state, scroll: 0 };
   tabs.push(tab);
   return tab;
 }
@@ -62,10 +70,11 @@ function show(tab) {
   active = tab;
   const hadFocus = view.hasFocus;
   view.setState(tab.state);
+  if (!$("find").hidden) view.dispatch({ effects: setSearch.of($("find-text").value) });
   requestAnimationFrame(() => { if (active === tab) view.scrollDOM.scrollTop = tab.scroll; });
   if (!hadFocus) view.contentDOM.blur();
   drawTabs();
-  drawLinkBar();
+  drawBar();
   remember();
 }
 
@@ -267,13 +276,12 @@ async function saveAs(tab) {
   if (where === "phone") saved = await saveOnPhone(tab);
   if (where === "drive") saved = await saveInDrive(tab);
   if (!saved) return false;
-  if (old) { // the text moved to the new file
-    recents = recents.filter((r) => r.uri !== `gdrive:${old.id}`);
-    drive.forget(old.id);
+  if (old) { // this tab is the new file now; the old one stays in Google Drive as it was last synced
+    if (old.problem === "gone") recents = recents.filter((r) => r.uri !== `gdrive:${old.id}`);
+    if (tab.uri !== `gdrive:${old.id}`) drive.forget(old.id);
   }
   noteRecent(tab);
   drawTabs();
-  drawLinkBar();
   flush();
   return true;
 }
@@ -313,6 +321,7 @@ async function closeTab(tab) {
   }
   const at = tabs.indexOf(tab);
   if (at < 0) return;
+  noteCollapsed(tab);
   tabs.splice(at, 1);
   if (!tabs.length) addTab({ name: untitled() });
   if (active === tab) show(tabs[Math.min(at, tabs.length - 1)]);
@@ -346,7 +355,7 @@ function drawTabs() {
   drawSave();
 }
 
-// The top right icon: a disk for files on the phone, the sync status for files in Google Drive.
+// The save icon: a disk for files on the phone, the sync status for files in Google Drive.
 const SYNC_LABEL = {
   synced: "Synced with Google Drive. Sync again", waiting: "Waiting to sync. Sync now",
   syncing: "Syncing with Google Drive", failed: "Not synced. Try again",
@@ -367,68 +376,150 @@ function onUpdate(u) {
     if (copy && !replacing) drive.edited(copy);
     remember();
   }
-  if (u.docChanged || u.selectionSet || u.focusChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) drawLinkBar();
+  if (u.startState.field(folding, false) !== u.state.field(folding, false)) remember();
+  if (active) drawBar();
+}
+
+/* ---------- the bar at the bottom ---------- */
+
+function drawBar() {
+  const { state } = view, at = state.doc.lineAt(state.selection.main.head).number, of = state.doc.lines;
+  if ($("place").textContent !== `${at}/${of}`) {
+    $("place").textContent = `${at}/${of}`;
+    $("place").setAttribute("aria-label", `Line ${at} of ${of}`);
+  }
+  $("undo").disabled = !undoDepth(state);
+  $("redo").disabled = !redoDepth(state);
+  if (!$("find").hidden) drawCount();
+}
+
+/* ---------- search ---------- */
+
+let searchFrom = 0; // where the search began: typing more letters looks from here again
+
+function drawCount() {
+  const { at, of } = searchCount(view.state), empty = !$("find-text").value;
+  $("find-count").textContent = empty ? "" : `${at}/${of}`;
+  $("find-count").classList.toggle("none", !empty && !of);
+  $("find-prev").disabled = $("find-next").disabled = !of;
+}
+
+function openSearch() {
+  const { state } = view, sel = state.selection.main, chosen = state.sliceDoc(sel.from, sel.to);
+  searchFrom = sel.from;
+  $("find").hidden = false;
+  $("search").setAttribute("aria-expanded", "true");
+  if (chosen && chosen.length < 100 && !chosen.includes("\n")) $("find-text").value = chosen;
+  $("find-text").focus();
+  $("find-text").select();
+  searchText();
+}
+
+function closeSearch() {
+  if ($("find").hidden) return false;
+  const typing = document.activeElement === $("find-text");
+  $("find").hidden = true;
+  $("search").setAttribute("aria-expanded", "false");
+  view.dispatch({ effects: setSearch.of("") });
+  if (typing) view.focus(); // the keyboard stays, and writing goes on at the match
+  return true;
+}
+
+function searchText() {
+  view.dispatch({ effects: setSearch.of($("find-text").value) });
+  const match = nextMatch(view.state, searchFrom, 1);
+  if (match) goToMatch(match);
+}
+
+function searchStep(direction) {
+  const sel = view.state.selection.main;
+  const match = nextMatch(view.state, direction > 0 && !sel.empty ? sel.from + 1 : sel.from, direction);
+  if (!match) return;
+  searchFrom = match.from;
+  goToMatch(match);
+}
+
+// A match in a hidden part, such as a link's address, shows its line's markdown.
+function goToMatch(match) {
+  const hidden = isMarkdown(active.name) && isHidden(view.state, match.from, match.to);
+  showMatch(view, match, hidden ? [setRawLine.of(view.state.doc.lineAt(match.from).from)] : []);
 }
 
 /* ---------- links ---------- */
 
-function drawLinkBar() {
-  const bar = $("link-bar");
-  const hide = () => { bar.hidden = true; };
-  if (!view || !active || !isMarkdown(active.name) || !view.hasFocus) return hide();
-  const { state } = view;
-  const button = (iconName, label, cls, onclick) => {
-    const b = el("button", { type: "button", className: cls, onclick }, icon(iconName), el("span", { textContent: label }));
-    b.onmousedown = (e) => e.preventDefault(); // keeps the keyboard open
-    return b;
-  };
-
-  const typing = targetBeingTyped(state);
-  if (typing && !isWeb(typing.query)) {
-    const q = baseName(typing.query).toLowerCase();
-    const files = recents.filter((r) => r.uri !== active.uri && r.name.toLowerCase().includes(q)).slice(0, 6);
-    bar.replaceChildren(
-      button("folder", "Local file", "main", chooseLinkFile),
-      button("cloud", "Google Drive", "main", chooseDriveLink),
-      ...files.map((r) => button("file", r.name, "", () => insertLink(r.uri, r.name))));
-    bar.hidden = false;
-    return;
+// The icons beside a line with a link: open it, or make it point to a file.
+function linkActions(state) {
+  const { head, empty } = state.selection.main, link = empty && linkAt(state, head), typing = targetBeingTyped(state);
+  const raw = state.field(rawLine) === state.doc.lineAt(head).from, out = [];
+  if (link && link.url.startsWith("#")) {
+    const heading = headingFor(state.doc, link.url.slice(1));
+    out.push({ icon: "jump", label: `Go to ${heading?.title || link.url}`, run: () => followLink(link.url) });
+  } else if (link?.url) {
+    const id = driveId(link.url), web = isWeb(link.url) && !id;
+    const name = id ? drive.copies.get(id)?.name || recents.find((r) => r.uri === `gdrive:${id}`)?.name || "the Google Drive file"
+      : web ? link.url.replace(/^(https?:\/\/|mailto:|tel:)/i, "") : baseName(link.url);
+    out.push({ icon: web ? "out" : "file", label: `Open ${name}`, run: () => followLink(link.url) });
   }
-  const link = state.selection.main.empty && linkAt(state, state.selection.main.head);
-  if (!link) return hide();
-  const inDrive = driveId(link.url), web = isWeb(link.url) && !inDrive;
-  const known = inDrive && (drive.copies.get(inDrive)?.name || recents.find((r) => r.uri === `gdrive:${inDrive}`)?.name || "Google Drive file");
-  bar.replaceChildren(
-    el("div", { className: "where", textContent: known ? known : web ? link.url.replace(/^(https?:\/\/|mailto:|tel:)/i, "") : baseName(link.url) }),
-    button(web ? "out" : "file", web ? "Open link" : "Open file", "main", () => followLink(link.url)));
-  bar.hidden = false;
+  if (link && !link.bare ? raw || !link.url : typing && !isWeb(typing.query)) {
+    out.push({ icon: "link", label: "Link to a file or heading", run: chooseLinkTarget });
+  }
+  return out;
 }
 
-async function chooseLinkFile() {
-  const tab = active;
-  const picked = await call("pickOpen", tab.uri || "");
-  if (picked.uri && active === tab) insertLink(picked.uri, picked.name);
+async function chooseLinkTarget() {
+  const tab = active, typed = targetBeingTyped(view.state)?.query || "", q = baseName(typed).toLowerCase();
+  const headings = allHeadings(view.state.doc).filter((h) => h.link);
+  const others = recents.filter((r) => r.uri !== tab.uri);
+  const close = others.filter((r) => q && r.name.toLowerCase().includes(q));
+  const files = (close.length ? close : others).slice(0, 4);
+  let choice = typed.startsWith("#") && headings.length ? "heading" : await question("Where should the link go?", "", [
+    ["phone", "A file on this phone", "row", "folder"], ["drive", "A Google Drive file", "row", "cloud"],
+    ...(headings.length ? [["heading", "A heading in this file", "row", "heading"]] : []),
+    ...files.map((r, i) => [String(i), r.name, "row", "file"]), ["", "Cancel"],
+  ]);
+  let target = null;
+  if (choice === "heading") {
+    choice = await question("Link to a heading", "", [
+      ...headings.map((h, i) => [String(i), h.title, `row level-${h.level}`]), ["", "Cancel"],
+    ]);
+    const h = choice && headings[Number(choice)];
+    if (h) target = { url: `#${h.link}`, name: h.title };
+  } else {
+    let file = null;
+    if (choice === "phone") file = await call("pickOpen", tab.uri || "");
+    else if (choice === "drive") file = await browse("link").then((f) => f && { uri: `gdrive:${f.id}`, name: f.name });
+    else if (choice) file = files[Number(choice)];
+    if (file?.uri) target = { url: linkTo(file.uri, tab.uri), name: file.name.replace(/\.[^.]+$/, ""), file };
+  }
+  if (active !== tab) return;
+  if (!target) return view.focus();
+  insertLink(target.url, target.name);
+  if (target.file) noteRecent(target.file);
 }
 
-async function chooseDriveLink() {
-  const tab = active;
-  view.contentDOM.blur();
-  const file = await browse("link");
-  if (file && active === tab) insertLink(`gdrive:${file.id}`, file.name);
-}
-
-function insertLink(uri, name) {
-  const t = targetBeingTyped(view.state);
-  if (!t) return;
-  const changes = [{ from: t.from, to: t.to, insert: linkTo(uri, active.uri) + (t.closed ? "" : ")") }];
-  if (!t.label) changes.unshift({ from: t.labelAt, insert: name.replace(/\.[^.]+$/, "").replace(/[[\]]/g, "") });
-  const set = view.state.changes(changes);
+// Puts the address in the link at the cursor, and the name as its text if it has none.
+function insertLink(url, name) {
+  const { state } = view, { head } = state.selection.main, link = linkAt(state, head), typed = targetBeingTyped(state);
+  let from, to, labelAt, hasLabel, after, close = "";
+  if (link && !link.bare) {
+    ({ urlFrom: from, urlTo: to, to: after } = link);
+    labelAt = state.sliceDoc(link.from, from).indexOf("[") + link.from + 1;
+    hasLabel = state.sliceDoc(labelAt, labelAt + 1) !== "]";
+  } else if (typed) {
+    ({ from, to, labelAt } = typed);
+    hasLabel = !!typed.label;
+    close = typed.closed ? "" : ")";
+    after = to + (typed.closed ? 1 : 0);
+  } else return;
+  const changes = state.changes([
+    ...(hasLabel ? [] : [{ from: labelAt, insert: name.replace(/[[\]]/g, "") }]),
+    { from, to, insert: url + close },
+  ]);
   view.dispatch({
-    changes: set, selection: { anchor: set.mapPos(t.to, 1) + (t.closed ? 1 : 0) },
-    effects: setRawLine.of(view.state.doc.lineAt(t.from).from), userEvent: "input.complete", scrollIntoView: true,
+    changes, selection: { anchor: changes.mapPos(after, 1) },
+    effects: setRawLine.of(state.doc.lineAt(from).from), userEvent: "input.complete", scrollIntoView: true,
   });
   view.focus();
-  noteRecent({ uri, name });
 }
 
 async function followLink(url) {
@@ -448,17 +539,10 @@ async function followLink(url) {
   if (picked.uri) await openUri(picked.uri, picked.name);
 }
 
-function goToHeading(slug) {
-  const wanted = decodeURIComponent(slug).toLowerCase();
-  const { doc } = view.state;
-  for (let i = 1; i <= doc.lines; i++) {
-    const line = doc.line(i), m = /^#{1,6}\s+(.+)/.exec(line.text);
-    if (m && m[1].toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-") === wanted) {
-      view.dispatch({ selection: { anchor: line.to }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 16 }) });
-      return;
-    }
-  }
-  toast("No heading with that name in this file.");
+function goToHeading(link) {
+  const h = headingFor(view.state.doc, link);
+  if (!h) return toast("No heading with that name in this file.");
+  view.dispatch({ selection: { anchor: h.to }, effects: EditorView.scrollIntoView(h.from, { y: "start", yMargin: 16 }) });
 }
 
 /* ---------- menu ---------- */
@@ -532,11 +616,12 @@ function question(title, text, choices, content) {
     };
     $("sheet").replaceChildren(
       ...(content || [el("h2", { id: "sheet-title", textContent: title }), text && el("p", { textContent: text })]).filter(Boolean),
-      ...choices.map(([value, label, main]) => el("button", { type: "button", className: main ? "main" : "", textContent: label, onclick: () => answer(value) })));
+      ...choices.map(([value, label, look, image]) => el("button", { type: "button", className: look === true ? "main" : look || "", onclick: () => answer(value) },
+        image && icon(image), el("span", { textContent: label }))));
     $("sheet").querySelector("h2").id = "sheet-title";
     $("sheet").hidden = false;
     scrim(true);
-    $("sheet").querySelector("button.main").focus({ preventScroll: true });
+    ($("sheet").querySelector("button.main") || $("sheet").querySelector("button")).focus({ preventScroll: true });
   });
 }
 
@@ -550,6 +635,14 @@ function toast(text, time = 4000) {
 
 /* ---------- remembering open files, unsaved text included ---------- */
 
+function noteCollapsed(tab) {
+  if (!tab.uri || !isMarkdown(tab.name)) return;
+  const keys = collapsedKeys(stateOf(tab));
+  if (keys.join("\n") === (collapsed[tab.uri] || []).join("\n")) return;
+  delete collapsed[tab.uri]; // and back at the end, as the newest
+  if (keys.length) collapsed[tab.uri] = keys;
+}
+
 let rememberTimer = 0;
 function remember() {
   if (!rememberTimer) rememberTimer = setTimeout(flush, 600);
@@ -562,11 +655,14 @@ function flush() {
     const copy = copyOf(t);
     if (copy && copy.text !== textOf(t)) drive.keep(copy);
   }
+  tabs.forEach(noteCollapsed);
+  collapsed = Object.fromEntries(Object.entries(collapsed).slice(-1000));
   host.saveSession(JSON.stringify({
-    v: 1, active: tabs.indexOf(active), recents,
+    v: 1, active: tabs.indexOf(active), recents, collapsed,
     tabs: tabs.map((t) => (copyOf(t) ? { uri: t.uri, name: t.name, cursor: stateOf(t).selection.main.head } : {
       uri: t.uri, name: t.name, charset: t.charset, eol: t.eol, cursor: stateOf(t).selection.main.head,
       text: textOf(t), saved: isChanged(t) ? t.saved.toString() : undefined,
+      folds: t.uri ? undefined : collapsedKeys(stateOf(t)),
     })),
   }));
 }
@@ -629,6 +725,7 @@ function start() {
   drive.loadCopies();
   if (session) {
     recents = session.recents || [];
+    collapsed = session.collapsed || {};
     for (const t of session.tabs || []) {
       const id = t.uri?.startsWith("gdrive:") && t.uri.slice(7), copy = id && drive.copies.get(id);
       if (copy) addTab({ ...t, name: copy.name, text: copy.text, saved: copy.base });
@@ -649,13 +746,25 @@ function start() {
   startBrowser();
   $("open-file").onclick = () => { closeMenu(); pickAndOpen(); };
   $("new-file").onclick = newFile;
-  $("save").onclick = () => save(active);
-  $("save").onmousedown = (e) => e.preventDefault();
+  for (const [id, name, run] of [
+    ["undo", "undo", () => undo(view)], ["redo", "redo", () => redo(view)],
+    ["search", "search", () => closeSearch() || openSearch()],
+    ["save", "", () => save(active)], ["save-as", "saveas", () => saveAs(active)],
+    ["find-prev", "up", () => searchStep(-1)], ["find-next", "down", () => searchStep(1)], ["find-close", "close", closeSearch],
+  ]) {
+    if (name) $(id).append(icon(name));
+    $(id).onclick = run;
+    $(id).onmousedown = (e) => e.preventDefault(); // keeps the keyboard open
+  }
+  $("find-text").oninput = searchText;
+  $("find-text").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); searchStep(e.shiftKey ? -1 : 1); } };
+  // Widths measured before the font arrived are wrong: measure and draw again.
+  document.fonts.load("100px Hanken").then(() => { forgetWidths(); view.setState(view.state); drawBar(); }).catch(() => {});
   $("scrim").onclick = () => (answer ? answer("") : closeMenu());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") back(); });
   // When the keyboard opens, keep the cursor above it.
   new ResizeObserver(() => {
-    if (view.hasFocus) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 }) });
+    if (view.hasFocus || !$("find").hidden) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 }) });
   }).observe($("editor"));
   document.addEventListener("visibilitychange", () => (document.hidden ? flush() : refresh()));
   if (session) refresh();
@@ -669,6 +778,7 @@ function back() {
   if (answer) { answer(""); return true; }
   if (browserBack()) return true;
   if (closeMenu()) return true;
+  if (closeSearch()) return true;
   if (view.state.field(rawLine, false) >= 0) { view.dispatch({ effects: setRawLine.of(-1) }); return true; }
   return false;
 }

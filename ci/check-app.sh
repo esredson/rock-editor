@@ -133,6 +133,15 @@ done
 echo "starts: 10 of 10"
 expect "Hello"
 
+# The bar at the bottom: it undoes and redoes, and its search opens above it.
+expect 'Line 1 of 1'
+tap "Search"
+expect "Find in this file"
+"$adb" shell input text "hell"
+expect "1/1"
+screen 3-search
+tap "Close search"
+
 # A new file is saved through Android's file picker, then again directly.
 tap "Save"
 expect "On this phone"
@@ -146,6 +155,10 @@ tap "Hello"
 "$adb" shell input keyevent KEYCODE_MOVE_END
 "$adb" shell input text "Rock"
 expect "Hello.md, changed"
+tap "Undo"
+sleep 1
+tap "Redo"
+expect "HelloRock"
 tap "Save"
 file_has "HelloRock"
 

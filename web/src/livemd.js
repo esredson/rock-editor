@@ -5,6 +5,9 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemir
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { insertNewlineAndIndent } from "@codemirror/commands";
+import { beforeHidden, collapsing, foldAction } from "./folding.js";
+import { lineActions, lineTools } from "./linetools.js";
+import { hang } from "./hanging.js";
 
 /* ---------- which line is in markdown mode (its start position, or -1) ---------- */
 
@@ -246,6 +249,15 @@ function visibleStart(state, line, found = scanLine(state, line)) {
 
 /* ---------- drawing ---------- */
 
+// Where the rows of a wrapped line start. Rendered lists and quotes have this in their style.
+function wrapIndent(line, cls, raw) {
+  const has = (c) => cls?.has(c);
+  if (has("r-hr") || has("r-h") || has("r-pre-open") || has("r-pre-close") || (has("r-item") && !raw)) return null;
+  const mono = has("r-pre") || has("r-table");
+  const signs = raw && !mono ? /^\s*(?:>\s?)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/ : /^[\t ]*/;
+  return hang(signs.exec(line.text)[0], mono);
+}
+
 const livePlugin = ViewPlugin.fromClass(class {
   constructor(view) { this.build(view); }
   update(u) {
@@ -255,7 +267,7 @@ const livePlugin = ViewPlugin.fromClass(class {
   }
   build(view) {
     const { state } = view, raw = state.field(rawLine);
-    const deco = [], atoms = [], seen = new Set();
+    const deco = [], atoms = [], seen = new Set(), hung = new Set();
     for (const { from, to } of view.visibleRanges) {
       const found = scan(state, from, to);
       for (const [start, { cls, depth }] of found.lines) {
@@ -279,6 +291,12 @@ const livePlugin = ViewPlugin.fromClass(class {
         deco.push(range);
         atoms.push(range);
       }
+      for (let pos = from; pos <= to;) {
+        const line = state.doc.lineAt(pos), d = wrapIndent(line, found.lines.get(line.from)?.cls, line.from === raw);
+        if (d && !hung.has(line.from)) deco.push(d.range(line.from));
+        hung.add(line.from);
+        pos = line.to + 1;
+      }
     }
     this.decorations = Decoration.set(deco, true);
     this.atoms = Decoration.set(atoms, true);
@@ -299,7 +317,7 @@ const keepCursorVisible = EditorState.transactionFilter.of((tr) => {
   if (head >= start) return tr;
   const old = state.selection.main.head;
   const steppingLeft = old === start && !tr.isUserEvent("select.pointer") && line.from > 0;
-  return [tr, { selection: { anchor: steppingLeft ? line.from - 1 : start }, sequential: true }];
+  return [tr, { selection: { anchor: steppingLeft ? beforeHidden(state, line.from - 1) : start }, sequential: true }];
 });
 
 // Typing markdown on a plain line keeps its signs visible until the cursor leaves the line.
@@ -400,57 +418,20 @@ export function toggleRaw(view) {
   view.focus();
 }
 
-/* ---------- the small edit icon beside the line ---------- */
+// Whether markdown signs hide a part of this range.
+export const isHidden = (state, from, to) => {
+  const line = state.doc.lineAt(from);
+  return state.field(rawLine) !== line.from && scanLine(state, line).hides.some((h) => h.from < to && from < h.to);
+};
 
-const PENCIL = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.4l3 3M4 16l.8-3.6 8.6-8.6a1.3 1.3 0 011.8 0l1 1a1.3 1.3 0 010 1.8l-8.6 8.6z"/></svg>';
-const DONE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.7 3.7 7.3-8.2"/></svg>';
-
-const editIcon = ViewPlugin.fromClass(class {
-  constructor(view) {
-    this.view = view;
-    this.button = document.createElement("button");
-    this.button.type = "button";
-    this.button.className = "edit-line";
-    this.button.hidden = true;
-    this.button.addEventListener("mousedown", (e) => e.preventDefault()); // keeps the keyboard open
-    this.button.addEventListener("click", () => toggleRaw(view));
-    view.scrollDOM.appendChild(this.button);
-    this.place();
-  }
-  update(u) {
-    if (u.docChanged || u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged ||
-        u.transactions.length || syntaxTree(u.startState) !== syntaxTree(u.state)) this.place();
-  }
-  place() {
-    this.view.requestMeasure({
-      key: this,
-      read: (view) => {
-        const { state } = view, line = state.doc.lineAt(state.selection.main.head);
-        const raw = state.field(rawLine) === line.from;
-        if (!view.hasFocus || !(raw || isFormatted(state, line))) return null;
-        const at = view.coordsAtPos(raw ? line.from : visibleStart(state, line), 1);
-        if (!at) return null;
-        const box = view.scrollDOM.getBoundingClientRect(), text = view.contentDOM.getBoundingClientRect();
-        return { raw, top: (at.top + at.bottom) / 2 - box.top + view.scrollDOM.scrollTop, left: text.right - box.left };
-      },
-      write: (m) => {
-        this.button.hidden = !m;
-        if (!m) return;
-        this.button.style.top = `${m.top}px`;
-        this.button.style.left = `${m.left}px`;
-        if (this.raw !== m.raw) {
-          this.raw = m.raw;
-          this.button.innerHTML = m.raw ? DONE : PENCIL;
-          this.button.classList.toggle("on", m.raw);
-          this.button.setAttribute("aria-label", m.raw ? "Finish editing markdown" : "Edit this line as markdown");
-        }
-      },
-    });
-  }
-  destroy() { this.button.remove(); }
-});
+// The pencil: shows the line's markdown, or finishes with it.
+function rawAction(state, line) {
+  const on = state.field(rawLine) === line.from;
+  if (!on && !isFormatted(state, line)) return [];
+  return [{ icon: on ? "done" : "pencil", label: on ? "Finish editing markdown" : "Edit this line as markdown", on, run: toggleRaw }];
+}
 
 export const liveMarkdown = [
-  rawLine, livePlugin, editIcon, keepCursorVisible, typingStaysRaw, afterFence,
+  rawLine, collapsing, livePlugin, lineTools, lineActions.of(rawAction), lineActions.of(foldAction), keepCursorVisible, typingStaysRaw, afterFence,
   Prec.high(keymap.of([{ key: "Backspace", run: backspace }, { key: "Enter", run: enter }])),
 ];

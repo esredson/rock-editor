@@ -13,10 +13,23 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
   </button>
   <div id="tabs" role="tablist" aria-label="Open files"></div>
-  <button id="save" class="icon" type="button" aria-label="Save" disabled></button>
 </header>
 <main id="editor"></main>
-<div id="link-bar" hidden></div>
+<div id="find" role="search" hidden>
+  <input id="find-text" type="text" placeholder="Find in this file" aria-label="Find in this file" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+  <span id="find-count" role="status"></span>
+  <button id="find-prev" type="button" aria-label="Previous match"></button>
+  <button id="find-next" type="button" aria-label="Next match"></button>
+  <button id="find-close" type="button" aria-label="Close search"></button>
+</div>
+<footer id="bar">
+  <span id="place"></span>
+  <button id="undo" type="button" aria-label="Undo"></button>
+  <button id="redo" type="button" aria-label="Redo"></button>
+  <button id="search" type="button" aria-label="Search" aria-expanded="false"></button>
+  <button id="save" type="button" aria-label="Save" disabled></button>
+  <button id="save-as" type="button" aria-label="Save as"></button>
+</footer>
 
 <div id="scrim" hidden></div>
 <nav id="menu" aria-label="Menu" inert>

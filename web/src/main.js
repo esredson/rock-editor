@@ -1,27 +1,17 @@
-import { Compartment, EditorState, Text } from "@codemirror/state";
+import { Compartment, EditorState, Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { liveMarkdown, rawLine, setRawLine } from "./livemd.js";
 import { codeColors, extensionOf, isMarkdown, isTextFile, languageFor, languages } from "./languages.js";
-import { baseName, isWeb, linkAt, linkTo, placeOf, resolveLink, targetBeingTyped } from "./links.js";
+import { baseName, driveId, isWeb, linkAt, linkTo, placeOf, resolveLink, targetBeingTyped } from "./links.js";
 import { host, ask as call } from "./host.js";
 import { WELCOME } from "./welcome.js";
-
-const $ = (id) => document.getElementById(id);
-const ICON = {
-  close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>',
-  out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5v14h14v-4M13 5h6v6M19 5l-9 9"/></svg>',
-  file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h8l4 4v12H6zM14 4v4h4"/></svg>',
-  folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6.5h5.5l2 2.5H20v9z"/></svg>',
-};
-const el = (tag, props = {}, ...kids) => {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...kids.filter(Boolean));
-  return node;
-};
-const icon = (name) => { const t = document.createElement("template"); t.innerHTML = ICON[name]; return t.content; };
+import { $, el, icon } from "./dom.js";
+import { fromDisk, toDisk } from "./text.js";
+import * as drive from "./drive.js";
+import { browse, browserBack, setupHelp, startBrowser } from "./browser.js";
 
 /* ---------- open files ---------- */
 
@@ -92,8 +82,17 @@ function newFile() {
   view.focus();
 }
 
+// Changes only the part that differs, so the cursor stays where it was.
 function replaceText(tab, text) {
-  const change = { changes: { from: 0, to: stateOf(tab).doc.length, insert: text } };
+  const old = textOf(tab);
+  let from = 0, end = 0;
+  const most = Math.min(old.length, text.length);
+  while (from < most && old[from] === text[from]) from++;
+  while (end < most - from && old[old.length - 1 - end] === text[text.length - 1 - end]) end++;
+  const change = {
+    changes: { from, to: old.length - end, insert: text.slice(from, text.length - end) },
+    annotations: Transaction.addToHistory.of(false),
+  };
   tab.saved = toText(text);
   if (tab === active) view.dispatch(change);
   else tab.state = tab.state.update(change).state;
@@ -107,11 +106,9 @@ function rename(tab, name) {
   else tab.state = tab.state.update({ effects }).state;
 }
 
-// Files keep the line endings they came with.
-const fromDisk = (raw) => ({ text: raw.replace(/\r\n?/g, "\n"), eol: /\r\n/.test(raw) ? "\r\n" : "\n" });
-
 async function openUri(uri, hint) {
   closeMenu();
+  if (driveId(uri)) return openDrive(driveId(uri), hint);
   const known = tabs.find((t) => t.uri === uri);
   if (known) { show(known); return true; }
   const info = await call("info", uri);
@@ -130,17 +127,58 @@ async function openUri(uri, hint) {
   }
   const again = tabs.find((t) => t.uri === uri); // opened meanwhile by a double tap
   if (again) { show(again); return true; }
+  const { text, eol } = fromDisk(file.text);
+  showNew({ uri, name, text, charset: file.charset, eol });
+  return true;
+}
+
+function showNew(file) {
   // An untouched blank tab makes room for the file.
   const blank = active && !active.uri && view.state.doc.length === 0 && !isChanged(active) ? active : null;
-  const { text, eol } = fromDisk(file.text);
-  const tab = addTab({ uri, name, text, charset: file.charset, eol });
+  const tab = addTab(file);
   if (blank) {
     tabs = tabs.filter((t) => t !== tab);
     tabs.splice(tabs.indexOf(blank), 1, tab);
   }
   noteRecent(tab);
   show(tab);
-  return true;
+}
+
+const driveTab = (id) => tabs.find((t) => t.uri === `gdrive:${id}`);
+const copyOf = (tab) => (tab?.uri?.startsWith("gdrive:") ? drive.copies.get(tab.uri.slice(7)) : null);
+
+// Opens the copy on the phone when there is one, so it works offline, and then syncs it.
+async function openDrive(id, hint) {
+  const open = driveTab(id);
+  if (open) { show(open); drive.sync(id); return true; }
+  const had = drive.copies.has(id);
+  if (!had) toast(`Getting ${hint || "the file"} from Google Drive…`, 30000);
+  try {
+    const copy = await drive.fetchCopy(id, true);
+    $("toast").hidden = true;
+    if (copy.other) { host.openExternal(copy.other.link, ""); return true; }
+    if (driveTab(id)) show(driveTab(id));
+    else showNew({ uri: `gdrive:${id}`, name: copy.name, text: copy.text, saved: copy.base });
+    if (had) drive.sync(id);
+    return true;
+  } catch (e) {
+    $("toast").hidden = true;
+    explain(e);
+    return false;
+  }
+}
+
+async function chooseDrive() {
+  closeMenu();
+  view.contentDOM.blur();
+  const file = await browse("open");
+  if (file) openDrive(file.id, file.name);
+}
+
+// Says what went wrong with Google Drive, or helps to finish the setup.
+async function explain({ code, detail }, again) {
+  if (code !== "setup" && code !== "api-off") return toast(drive.PROBLEMS[code] || `${drive.PROBLEMS.failed} ${detail || ""}`);
+  if (await question("", "", [...(again ? [["again", "Try again", true]] : []), ["", "Close", !again]], setupHelp({ code, detail }))) again();
 }
 
 async function pickAndOpen() {
@@ -152,6 +190,7 @@ async function pickAndOpen() {
 
 async function save(tab) {
   if (!tab || tab.saving) return false;
+  if (copyOf(tab)) return syncNow(tab);
   if (!tab.uri) return saveAs(tab);
   tab.saving = true;
   try {
@@ -172,7 +211,7 @@ async function save(tab) {
 
 async function write(tab, uri) {
   const text = textOf(tab);
-  const result = await call("write", uri, tab.eol === "\n" ? text : text.replace(/\n/g, tab.eol), tab.charset);
+  const result = await call("write", uri, toDisk(text, tab.eol), tab.charset);
   if (result.error) {
     const again = await question(`Can't save ${tab.name}`, "Rock may only read this file, or its folder is gone. You can keep your text as a new file.", [
       ["as", "Save as a new file", true], ["", "Cancel"],
@@ -181,34 +220,91 @@ async function write(tab, uri) {
   }
   tab.charset = result.charset || tab.charset;
   tab.saved = toText(text);
-  noteRecent(tab);
+  if (tab.uri === uri) noteRecent(tab);
   drawTabs();
   remember();
   return true;
 }
 
-async function saveAs(tab) {
+// The sync icon was tapped: try now, and say why if it doesn't work.
+async function syncNow(tab) {
+  const copy = copyOf(tab), before = copy.problem;
+  if (before !== "conflict" && before !== "gone" && before !== "readonly") await drive.sync(copy.id, { interactive: true });
+  const { problem } = copy;
+  if (problem === "conflict") {
+    const choice = await question(`${copy.name} also changed in Google Drive`, "It was changed here and somewhere else since the last sync. Which version do you want to keep? Google Drive keeps the older ones in the file's version history.", [
+      ["mine", "Keep the version on this phone", true], ["theirs", "Take the version in Google Drive"], ["", "Decide later"],
+    ]);
+    if (!choice) return false;
+    await drive.sync(copy.id, { interactive: true, keepMine: choice === "mine", takeTheirs: choice === "theirs" });
+    if (copy.problem) explain({ code: copy.problem, detail: copy.detail });
+  } else if (problem === "gone" || problem === "readonly") {
+    const choice = await question(`Can't sync ${copy.name}`, `${drive.PROBLEMS[problem]} Your text is safe on this phone.`, [
+      ["as", "Save as a new file", true], ["again", "Try again"], ["", "Cancel"],
+    ]);
+    if (choice === "as") return saveAs(tab);
+    if (choice === "again") {
+      await drive.sync(copy.id, { interactive: true });
+      if (copy.problem) explain({ code: copy.problem, detail: copy.detail });
+    }
+  } else if (problem) explain({ code: problem, detail: copy.detail }, () => syncNow(tab));
+  return !copy.problem;
+}
+
+const suggestedName = (tab) => {
   let name = tab.name;
   if (!tab.uri && /^Untitled/.test(name)) {
     const first = textOf(tab).split("\n").find((l) => l.trim()) || "";
     name = first.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 40).trim() || name;
   }
-  if (!extensionOf(name)) name += ".md";
+  return extensionOf(name) ? name : name + ".md";
+};
+
+async function saveAs(tab) {
+  const where = await question("Where do you want to save it?", "", [["phone", "On this phone", true], ["drive", "In Google Drive"], ["", "Cancel"]]);
+  const old = copyOf(tab);
+  let saved = false;
+  if (where === "phone") saved = await saveOnPhone(tab);
+  if (where === "drive") saved = await saveInDrive(tab);
+  if (!saved) return false;
+  if (old) { // the text moved to the new file
+    recents = recents.filter((r) => r.uri !== `gdrive:${old.id}`);
+    drive.forget(old.id);
+  }
+  noteRecent(tab);
+  drawTabs();
+  drawLinkBar();
+  flush();
+  return true;
+}
+
+async function saveOnPhone(tab) {
+  const name = suggestedName(tab);
   const picked = await call("pickSave", name);
   if (!picked.uri) return false;
   tabs = tabs.filter((t) => t === tab || t.uri !== picked.uri);
   if (!(await write(tab, picked.uri))) return false;
   tab.uri = picked.uri;
   rename(tab, picked.name || name);
-  noteRecent(tab);
-  drawTabs();
-  drawLinkBar();
-  remember();
+  return true;
+}
+
+async function saveInDrive(tab) {
+  const copy = await browse("save", { name: suggestedName(tab), text: () => textOf(tab) });
+  if (!copy) return false;
+  tab.uri = `gdrive:${copy.id}`;
+  tab.saved = toText(copy.base);
+  rename(tab, copy.name);
+  drive.sync(copy.id);
   return true;
 }
 
 async function closeTab(tab) {
-  if (isChanged(tab)) {
+  const copy = copyOf(tab);
+  if (copy && isChanged(tab)) { // nothing is lost: the copy stays and keeps syncing
+    drive.keep(copy);
+    drive.sync(copy.id).then(() => { if (copy.problem) toast(`${copy.name} isn't synced yet. It's in the menu, with its changes.`); });
+  } else if (isChanged(tab)) {
     show(tab);
     const choice = await question(`Save changes to ${tab.name}?`, "Your changes are lost if you don't save them.", [
       ["save", "Save", true], ["drop", "Don't save"], ["", "Cancel"],
@@ -247,12 +343,28 @@ function drawTabs() {
     if (a < bar.scrollLeft) bar.scrollLeft = a;
     else if (b > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = b - bar.clientWidth;
   }
-  $("save").disabled = !active || !active.changed;
+  drawSave();
+}
+
+// The top right icon: a disk for files on the phone, the sync status for files in Google Drive.
+const SYNC_LABEL = {
+  synced: "Synced with Google Drive. Sync again", waiting: "Waiting to sync. Sync now",
+  syncing: "Syncing with Google Drive", failed: "Not synced. Try again",
+};
+function drawSave() {
+  const button = $("save"), copy = copyOf(active), kind = copy ? "sync" : "disk";
+  if (button.dataset.icon !== kind) { button.replaceChildren(icon(kind)); button.dataset.icon = kind; }
+  if (copy) button.dataset.sync = copy.running || copy.problem ? drive.stateOf(copy) : active.changed ? "waiting" : "synced";
+  else delete button.dataset.sync;
+  button.setAttribute("aria-label", copy ? SYNC_LABEL[button.dataset.sync] : "Save");
+  button.disabled = !active || (!copy && !active.changed);
 }
 
 function onUpdate(u) {
   if (u.docChanged) {
     if (active && isChanged(active) !== active.changed) drawTabs();
+    const copy = copyOf(active);
+    if (copy && !replacing) drive.edited(copy);
     remember();
   }
   if (u.docChanged || u.selectionSet || u.focusChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) drawLinkBar();
@@ -276,16 +388,18 @@ function drawLinkBar() {
     const q = baseName(typing.query).toLowerCase();
     const files = recents.filter((r) => r.uri !== active.uri && r.name.toLowerCase().includes(q)).slice(0, 6);
     bar.replaceChildren(
-      button("folder", "Choose a file", "main", chooseLinkFile),
+      button("folder", "Local file", "main", chooseLinkFile),
+      button("cloud", "Google Drive", "main", chooseDriveLink),
       ...files.map((r) => button("file", r.name, "", () => insertLink(r.uri, r.name))));
     bar.hidden = false;
     return;
   }
   const link = state.selection.main.empty && linkAt(state, state.selection.main.head);
   if (!link) return hide();
-  const web = isWeb(link.url);
+  const inDrive = driveId(link.url), web = isWeb(link.url) && !inDrive;
+  const known = inDrive && (drive.copies.get(inDrive)?.name || recents.find((r) => r.uri === `gdrive:${inDrive}`)?.name || "Google Drive file");
   bar.replaceChildren(
-    el("div", { className: "where", textContent: web ? link.url.replace(/^(https?:\/\/|mailto:|tel:)/i, "") : baseName(link.url) }),
+    el("div", { className: "where", textContent: known ? known : web ? link.url.replace(/^(https?:\/\/|mailto:|tel:)/i, "") : baseName(link.url) }),
     button(web ? "out" : "file", web ? "Open link" : "Open file", "main", () => followLink(link.url)));
   bar.hidden = false;
 }
@@ -294,6 +408,13 @@ async function chooseLinkFile() {
   const tab = active;
   const picked = await call("pickOpen", tab.uri || "");
   if (picked.uri && active === tab) insertLink(picked.uri, picked.name);
+}
+
+async function chooseDriveLink() {
+  const tab = active;
+  view.contentDOM.blur();
+  const file = await browse("link");
+  if (file && active === tab) insertLink(`gdrive:${file.id}`, file.name);
 }
 
 function insertLink(uri, name) {
@@ -311,6 +432,7 @@ function insertLink(uri, name) {
 }
 
 async function followLink(url) {
+  if (driveId(url)) { await openDrive(driveId(url)); return; }
   if (isWeb(url)) { host.openExternal(/^www\./i.test(url) ? "https://" + url : url, ""); return; }
   if (url.startsWith("#")) return goToHeading(url.slice(1));
   const target = resolveLink(url, active.uri), name = baseName(url);
@@ -355,12 +477,18 @@ const day = (at) => {
   return days < 7 ? `${days} days ago` : new Date(at).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" });
 };
 
+function recentNote(r) {
+  const copy = drive.copies.get(driveId(r.uri)), late = copy && (copy.problem || drive.isWaiting(copy));
+  return late ? el("small", { className: "alarm", textContent: "Google Drive, not synced yet" })
+    : el("small", { textContent: `${placeOf(r.uri)}, ${day(r.at)}` });
+}
+
 function openMenu() {
   view.contentDOM.blur();
   $("recent").replaceChildren(...(recents.length
     ? recents.map((r) => el("li", {}, el("button", { type: "button", onclick: () => openUri(r.uri, r.name) },
       el("b", { textContent: r.name }),
-      el("small", { textContent: `${placeOf(r.uri)}, ${day(r.at)}` }))))
+      recentNote(r))))
     : [el("p", { textContent: "Files you open or save show up here." })]));
   $("menu").inert = false;
   $("menu").classList.add("on");
@@ -391,7 +519,7 @@ function scrim(on) {
 /* ---------- questions and notices ---------- */
 
 let answer = null;
-function question(title, text, choices) {
+function question(title, text, choices, content) {
   answer?.("");
   closeMenu();
   view.contentDOM.blur();
@@ -403,20 +531,21 @@ function question(title, text, choices) {
       resolve(value);
     };
     $("sheet").replaceChildren(
-      el("h2", { id: "sheet-title", textContent: title }), el("p", { textContent: text }),
+      ...(content || [el("h2", { id: "sheet-title", textContent: title }), text && el("p", { textContent: text })]).filter(Boolean),
       ...choices.map(([value, label, main]) => el("button", { type: "button", className: main ? "main" : "", textContent: label, onclick: () => answer(value) })));
+    $("sheet").querySelector("h2").id = "sheet-title";
     $("sheet").hidden = false;
     scrim(true);
-    $("sheet").querySelector("button").focus({ preventScroll: true });
+    $("sheet").querySelector("button.main").focus({ preventScroll: true });
   });
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, time = 4000) {
   $("toast").textContent = text;
   $("toast").hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 4000);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, time);
 }
 
 /* ---------- remembering open files, unsaved text included ---------- */
@@ -429,9 +558,13 @@ function flush() {
   clearTimeout(rememberTimer);
   rememberTimer = 0;
   if (!view || !active) return;
+  for (const t of tabs) {
+    const copy = copyOf(t);
+    if (copy && copy.text !== textOf(t)) drive.keep(copy);
+  }
   host.saveSession(JSON.stringify({
     v: 1, active: tabs.indexOf(active), recents,
-    tabs: tabs.map((t) => ({
+    tabs: tabs.map((t) => (copyOf(t) ? { uri: t.uri, name: t.name, cursor: stateOf(t).selection.main.head } : {
       uri: t.uri, name: t.name, charset: t.charset, eol: t.eol, cursor: stateOf(t).selection.main.head,
       text: textOf(t), saved: isChanged(t) ? t.saved.toString() : undefined,
     })),
@@ -440,8 +573,9 @@ function flush() {
 
 // Files changed elsewhere while Rock was away are read again, unless they have changes here.
 async function refresh() {
+  syncDrive();
   for (const tab of [...tabs]) {
-    if (!tab.uri || tab.saving || isChanged(tab)) continue;
+    if (!tab.uri || copyOf(tab) || tab.saving || isChanged(tab)) continue;
     const disk = await call("read", tab.uri);
     if (disk.error || isChanged(tab) || !tabs.includes(tab)) continue;
     const { text, eol } = fromDisk(disk.text);
@@ -450,15 +584,57 @@ async function refresh() {
   drawTabs();
 }
 
+/* ---------- Google Drive copies and tabs ---------- */
+
+let replacing = false;
+
+const syncDrive = () => drive.syncAll(new Set(tabs.map((t) => copyOf(t)?.id).filter(Boolean)));
+
+Object.assign(drive.hooks, {
+  text: (copy) => { const tab = driveTab(copy.id); return tab && textOf(tab); },
+  replace(copy, text) {
+    const tab = driveTab(copy.id);
+    if (!tab) return;
+    replacing = true;
+    replaceText(tab, text);
+    replacing = false;
+  },
+  renamed(copy) {
+    const tab = driveTab(copy.id);
+    if (tab) rename(tab, copy.name);
+    recents = recents.map((r) => (r.uri === `gdrive:${copy.id}` ? { ...r, name: copy.name } : r));
+  },
+  changed() {
+    for (const tab of tabs) {
+      const copy = copyOf(tab);
+      if (copy) tab.saved = toText(copy.base);
+    }
+    if (view) { drawTabs(); remember(); }
+  },
+});
+
+// Copies are kept while their file is open, among the recent files, or has something to sync.
+function tidyCopies() {
+  for (const copy of [...drive.copies.values()]) {
+    if (!driveTab(copy.id) && !drive.isWaiting(copy) && !recents.some((r) => r.uri === `gdrive:${copy.id}`)) drive.forget(copy.id);
+  }
+}
+
 /* ---------- start ---------- */
 
 function start() {
   setTheme(host.isDark());
   let session = null;
   try { session = JSON.parse(host.loadSession() || "null"); } catch { /* start fresh */ }
+  drive.loadCopies();
   if (session) {
     recents = session.recents || [];
-    for (const t of session.tabs || []) addTab(t);
+    for (const t of session.tabs || []) {
+      const id = t.uri?.startsWith("gdrive:") && t.uri.slice(7), copy = id && drive.copies.get(id);
+      if (copy) addTab({ ...t, name: copy.name, text: copy.text, saved: copy.base });
+      else if (!id) addTab(t);
+    }
+    tidyCopies();
   } else {
     addTab({ name: "Welcome", text: WELCOME });
   }
@@ -467,6 +643,10 @@ function start() {
   show(tabs[session?.active] || tabs[0]);
 
   $("menu-open").onclick = openMenu;
+  $("open-file").prepend(icon("folder"));
+  $("open-drive").prepend(icon("cloud"));
+  $("open-drive").onclick = chooseDrive;
+  startBrowser();
   $("open-file").onclick = () => { closeMenu(); pickAndOpen(); };
   $("new-file").onclick = newFile;
   $("save").onclick = () => save(active);
@@ -487,10 +667,11 @@ function setTheme(dark) { document.documentElement.dataset.theme = dark ? "dark"
 // The phone's back button: true when Rock used it.
 function back() {
   if (answer) { answer(""); return true; }
+  if (browserBack()) return true;
   if (closeMenu()) return true;
   if (view.state.field(rawLine, false) >= 0) { view.dispatch({ effects: setRawLine.of(-1) }); return true; }
   return false;
 }
 
-Object.assign(window.Rock, { back, flush, setTheme, open: openUri });
+Object.assign(window.Rock, { back, flush, setTheme, open: openUri, online: syncDrive });
 start();

@@ -5,6 +5,11 @@ const STORAGE = "com.android.externalstorage.documents";
 
 export const isWeb = (url) => /^(https?|mailto|tel):/i.test(url) || /^www\./i.test(url);
 
+// A file in Google Drive is "gdrive:ID" inside Rock, and its web address in a link, so that the link
+// also works in a browser.
+export const driveId = (url) => /^gdrive:([\w-]+)$/.exec(url || "")?.[1]
+  || /^https:\/\/drive\.google\.com\/(?:file\/(?:u\/\d+\/)?d\/|open\?(?:[^#]*&)?id=)([\w-]+)/.exec(url || "")?.[1] || "";
+
 const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 
 // "content://…/document/primary%3ANotes%2Fa.md" -> { volume: "primary", path: "Notes/a.md" }
@@ -22,6 +27,7 @@ const escapeParens = (s) => s.replace(/\(/g, "%28").replace(/\)/g, "%29");
 // The text to write between ( and ) for a link from one file to another.
 // Files in the phone's storage get a normal relative path, so the link also works on a computer.
 export function linkTo(target, fromUri) {
+  if (driveId(target)) return `https://drive.google.com/file/d/${driveId(target)}/view`;
   const to = storagePath(target), from = storagePath(fromUri);
   if (!to || !from || to.volume !== from.volume) return escapeParens(target);
   const a = from.path.split("/").slice(0, -1), b = to.path.split("/");
@@ -58,6 +64,7 @@ export const baseName = (url) => {
 // A short place name for a file, such as "Documents/Notes".
 export function placeOf(uri) {
   if (!uri) return "Not saved yet";
+  if (driveId(uri)) return "Google Drive";
   const s = storagePath(uri);
   if (s) return s.path.split("/").slice(0, -1).join("/") || (s.volume === "primary" ? "Phone storage" : "SD card");
   const host = /^content:\/\/([^/]+)/.exec(uri)?.[1] || "";

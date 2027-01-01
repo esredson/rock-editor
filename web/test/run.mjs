@@ -120,6 +120,7 @@ const tests = {
     await p.tapEnd("milk");
     await p.type("x");
     await p.page.locator("#save").tap();
+    await p.page.getByText("On this phone").tap();
     await p.page.waitForFunction(() => document.querySelector("#save").disabled);
     assert.equal(await p.fake(() => fake.suggested), "Shopping list.md");
     assert.equal(await p.tab(), "Shopping list.md");
@@ -132,7 +133,7 @@ const tests = {
     await p.tapEnd("x");
     await p.key("Enter");
     await p.type("[the plan](");
-    await p.page.getByText("Choose a file").tap();
+    await p.page.locator("#link-bar").getByText("Local file").tap();
     await p.page.waitForFunction(() => document.querySelector("#link-bar").innerText.includes("Open file"));
     assert.equal(await p.doc(), "x\n[the plan](../Work/My%20plan%20%281%29.md)");
     await p.page.getByText("Open file").tap();
@@ -206,12 +207,233 @@ const tests = {
     await p.page.getByText("Can't save a.md").waitFor();
     await p.fake(() => { fake.readOnly = false; });
     await p.page.getByText("Save as a new file").tap();
+    await p.page.getByText("On this phone").tap();
     await p.page.waitForFunction(() => document.querySelector("#save").disabled);
     assert.equal(await p.tab(), "b.md");
     assert.equal(await p.fake((u) => fake.files[u], b), "xy");
     return p;
   },
+
+  /* ---------- Google Drive ---------- */
+
+  async "a Drive file is found in its folder, edited and synced"() {
+    const p = await phone({ session: session(""), drive: { files: { f1: folder("Notes"), a: { name: "a.md", parents: ["f1"], text: "one\r\ntwo" }, pic: { name: "cat.png", mimeType: "image/png", parents: ["f1"] } } } });
+    await openMenu(p, "#open-drive");
+    await p.page.getByText("me@example.com").waitFor();
+    await p.page.getByText("Notes").tap();
+    await p.page.getByText("a.md").waitFor();
+    assert.equal(await p.page.locator(".row", { hasText: "cat.png" }).isDisabled(), true);
+    await p.page.getByText("a.md").tap();
+    await p.synced("synced");
+    assert.equal((await p.tab()).trim(), "a.md");
+    await p.tapEnd("two");
+    await p.type("!");
+    assert.equal(await p.sync(), "waiting");
+    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md*");
+    await p.synced("synced"); // by itself, after a pause
+    assert.equal(await p.remote("a"), "one\r\ntwo!");
+    assert.equal((await p.tab()).trim(), "a.md");
+    return p;
+  },
+  async "editing goes on offline, fails visibly, and syncs when tried again"() {
+    const p = await opened("x");
+    await p.fake(() => { fake.drive.offline = true; });
+    await p.tapEnd("x");
+    await p.type("yz");
+    await p.page.locator("#save").tap();
+    await p.synced("failed");
+    assert.match(await p.page.locator("#toast").innerText(), /safe on this phone/);
+    assert.equal(await p.page.evaluate(() => getComputedStyle(document.querySelector("#save"), "::after").content), '"!"');
+    await p.type("1");
+    assert.equal(await p.doc(), "xyz1");
+    const kept = await p.fake(() => ({ session: fake.session, copies: fake.copies }));
+    await p.fake(() => { fake.drive.offline = false; });
+    await p.page.locator("#save").tap();
+    await p.synced("synced");
+    assert.equal(await p.remote("a"), "xyz1");
+    await p.close();
+    // closed while offline: the text is still there, and syncs at the next start
+    const q = await phone({ ...kept, drive: { files: { a: { name: "a.md", text: "x" } } } });
+    assert.equal(await q.doc(), "xyz1");
+    await q.synced("synced");
+    assert.equal(await q.remote("a"), "xyz1");
+    return q;
+  },
+  async "waiting changes sync as soon as the internet is back"() {
+    const p = await opened("x", { offline: true });
+    await p.synced("failed");
+    await p.tapEnd("x");
+    await p.type("y");
+    await p.fake(() => { fake.drive.offline = false; Rock.online(); });
+    await p.synced("synced");
+    assert.equal(await p.remote("a"), "xy");
+    return p;
+  },
+  async "a change made elsewhere arrives, and keeps the cursor in place"() {
+    const p = await opened("one\ntwo");
+    await p.synced("synced");
+    await p.tapEnd("two");
+    await p.fake(() => { fake.drive.files.a.text = "zero\none\ntwo"; });
+    await p.page.locator("#save").tap();
+    await p.page.waitForFunction(() => document.querySelector(".cm-content").innerText.startsWith("zero"));
+    await p.type("!");
+    assert.equal(await p.doc(), "zero\none\ntwo!");
+    return p;
+  },
+  async "changes on both sides ask which to keep"() {
+    for (const [button, want] of [["Keep the version on this phone", "xmine"], ["Take the version in Google Drive", "theirs"]]) {
+      const p = await opened("x");
+      await p.synced("synced");
+      await p.tapEnd("x");
+      await p.fake(() => { fake.drive.files.a.text = "theirs"; });
+      await p.type("mine");
+      await p.synced("failed");
+      assert.equal(await p.remote("a"), "theirs");
+      assert.equal(await p.doc(), "xmine");
+      await p.page.locator("#save").tap();
+      await p.page.getByText(button).tap();
+      await p.synced("synced");
+      assert.equal(await p.doc(), want);
+      assert.equal(await p.remote("a"), want);
+      assert.deepEqual(p.errors, []);
+      if (want === "theirs") return p;
+      await p.close();
+    }
+  },
+  async "text typed while syncing is not lost"() {
+    const p = await opened("x", { delay: 500 });
+    await p.synced("synced");
+    await p.tapEnd("x");
+    await p.type("a");
+    await p.page.locator("#save").tap();
+    await p.page.waitForTimeout(700);
+    await p.type("b");
+    await p.page.waitForTimeout(1200);
+    assert.equal(await p.doc(), "xab");
+    await p.synced("synced");
+    assert.equal(await p.remote("a"), "xab");
+    return p;
+  },
+  async "a new file is saved in a Drive folder, once, even if an answer is lost"() {
+    const p = await phone({ session: session("# Plan\nmilk", { name: "Untitled" }), drive: { loseAnswer: true, files: { f1: folder("Work"), b: { name: "Old.md", parents: ["f1"], text: "" } } } });
+    await p.tapEnd("milk");
+    await p.type("x");
+    await p.page.locator("#save").tap();
+    await p.page.getByText("In Google Drive").tap();
+    await p.page.getByText("Work").tap();
+    await p.page.getByText("Old.md").waitFor();
+    await p.page.locator("#drive-name").fill("old");
+    await p.page.locator("#drive-save-here").tap();
+    assert.match(await p.page.locator("#drive-notice").innerText(), /already has a file called old\.md/);
+    await p.page.locator("#drive-name").fill("Plan");
+    await p.page.locator("#drive-save-here").tap();
+    await p.page.getByText("No connection to Google Drive").waitFor();
+    await p.page.locator("#drive-save-here").tap();
+    await p.synced("synced");
+    assert.equal((await p.tab()).trim(), "Plan.md");
+    assert.deepEqual(await p.fake(() => Object.values(fake.drive.files).filter((f) => f.name === "Plan.md")), [{ name: "Plan.md", mimeType: "text/markdown", parents: ["f1"], text: "# Plan\nmilkx" }]);
+    return p;
+  },
+  async "a link to a Drive file is chosen and followed"() {
+    const p = await phone({ session: session("x"), drive: { files: { b: { name: "Plan.md", text: "# The plan" }, pic: { name: "cat.png", mimeType: "image/png" } } } });
+    await p.tapEnd("x");
+    await p.key("Enter");
+    await p.type("[plan](");
+    await p.page.locator("#link-bar").getByText("Google Drive").tap();
+    await p.page.getByText("Plan.md").tap();
+    await p.page.locator("#link-bar").getByText("Open file").waitFor();
+    assert.equal(await p.doc(), "x\n[plan](https://drive.google.com/file/d/b/view)");
+    assert.match(await p.page.locator("#link-bar").innerText(), /Plan\.md/);
+    await p.page.getByText("Open file").tap();
+    await p.synced("synced");
+    assert.equal(await p.page.locator(".cm-line").first().innerText(), "The plan");
+    return p;
+  },
+  async "connecting, refusing and disconnecting"() {
+    const p = await phone({ drive: { connected: false, refuse: true, files: { a: { name: "a.md", text: "x" } } } });
+    await openMenu(p, "#open-drive");
+    await p.page.getByRole("button", { name: "Connect" }).tap();
+    await p.page.getByText("Connect Google Drive").waitFor();
+    await p.fake(() => { fake.drive.refuse = false; });
+    await p.page.getByRole("button", { name: "Connect" }).tap();
+    await p.page.getByText("a.md").waitFor();
+    await p.page.getByRole("button", { name: "Disconnect" }).tap();
+    await p.page.getByText("Connect Google Drive").waitFor();
+    assert.equal(await p.fake(() => Rock.back()), true);
+    assert.equal(await p.page.locator("#drive").isVisible(), false);
+    return p;
+  },
+  async "an unfinished Google setup shows what to fill in"() {
+    const p = await phone({ drive: { setup: true } });
+    await openMenu(p, "#open-drive");
+    await p.page.getByText("AA:BB:CC").waitFor();
+    await p.page.getByRole("button", { name: "Copy SHA-1 fingerprint" }).tap();
+    assert.equal(await p.fake(() => fake.copied), "AA:BB:CC");
+    return p;
+  },
+  async "search, long folders and shared files"() {
+    const files = { s: { name: "From Ana.md", shared: true, parents: ["hers"], text: "" } };
+    for (let i = 1; i <= 5; i++) files["n" + i] = { name: `Note ${i}.md`, text: "" };
+    const p = await phone({ drive: { pageSize: 3, files } });
+    await openMenu(p, "#open-drive");
+    await p.page.getByText("Show more").tap();
+    await p.page.getByText("Note 5.md").waitFor();
+    assert.equal(await p.page.locator(".row").count(), 5);
+    await p.page.getByText("Shared with me").tap();
+    await p.page.getByText("From Ana.md").waitFor();
+    await p.page.locator("#drive-search").fill("note 4");
+    await p.page.getByText("Note 4.md").waitFor();
+    await p.page.waitForFunction(() => document.querySelectorAll(".row").length === 1);
+    return p;
+  },
+  async "a deleted or view-only Drive file can be saved as a new file"() {
+    const p = await opened("x");
+    await p.synced("synced");
+    await p.tapEnd("x");
+    await p.type("y");
+    await p.fake(() => { fake.drive.files.a.trashed = true; });
+    await p.page.locator("#save").tap();
+    await p.page.getByText("Can't sync a.md").waitFor();
+    await p.fake((u) => fake.picks.push(u), S + "a.md");
+    await p.page.getByText("Save as a new file").tap();
+    await p.page.getByText("On this phone").tap();
+    await p.page.waitForFunction(() => document.querySelector("#save").disabled);
+    assert.equal(await p.fake((u) => fake.files[u], S + "a.md"), "xy");
+    assert.deepEqual(await p.fake(() => Object.keys(fake.copies)), []);
+    return p;
+  },
+  async "a Drive tab closed with changes keeps them"() {
+    const p = await opened("x");
+    await p.synced("synced");
+    await p.fake(() => { fake.drive.offline = true; });
+    await p.tapEnd("x");
+    await p.type("y");
+    await p.page.locator(".close").tap();
+    await p.page.getByText("isn't synced yet").waitFor();
+    await p.page.locator("#menu-open").tap();
+    assert.match(await p.page.locator("#recent").innerText(), /not synced yet/);
+    await p.page.locator("#recent button").tap();
+    assert.equal(await p.doc(), "xy");
+    return p;
+  },
 };
+
+const folder = (name) => ({ name, mimeType: "application/vnd.google-apps.folder" });
+
+// The app with one Drive file open.
+function opened(text, drive = {}) {
+  const sum = (t) => "sum" + [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  return phone({
+    session: JSON.stringify({ v: 1, active: 0, recents: [{ uri: "gdrive:a", name: "a.md", at: 1 }], tabs: [{ uri: "gdrive:a", name: "a.md", cursor: 0 }] }),
+    copies: { a: JSON.stringify({ id: "a", name: "a.md", mime: "text/markdown", md5: sum(text), base: text, text, charset: "UTF-8", eol: "\n" }) },
+    drive: { files: { a: { name: "a.md", text } }, ...drive },
+  });
+}
+
+async function openMenu(p, button) {
+  await p.page.locator("#menu-open").tap();
+  await p.page.locator(button).tap();
+}
 
 function session(text, tab = {}) {
   return JSON.stringify({ v: 1, active: 0, recents: [], tabs: [{ uri: null, name: "Note", charset: "UTF-8", eol: "\n", text, ...tab }] });

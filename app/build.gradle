@@ -10,8 +10,8 @@ android {
         applicationId 'com.esredson.rockeditor'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
     }
 
     // One shared key, so every build installs over the last one. It is a debug key with a public
@@ -40,4 +40,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
+}
+
+dependencies {
+    // Google's own sign-in and consent screens, for Google Drive
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
 }

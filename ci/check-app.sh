@@ -15,6 +15,13 @@ expect() { # waits until the text is on the screen
   screen failed; texts; "$adb" logcat -d | grep -iE "$app|chromium|AndroidRuntime" | tail -60
   echo "Not on the screen: $1"; exit 1
 }
+expect_any() { # the same, for any of several texts
+  for _ in $(seq 30); do
+    if texts | grep -qE "$1"; then echo "sees one of: $1"; return; fi
+    sleep 2
+  done
+  screen failed; texts; exit 1
+}
 tap() { # taps the middle of the element with this text or label
   local b
   b=$(texts | grep -oE "<node[^>]*(text|content-desc)=\"$1\"[^>]*>" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
@@ -38,6 +45,25 @@ screen 1-start
 tap "Menu"
 expect "Recent files"
 screen 2-menu
+
+# Without a Google account, the Google Drive screen explains itself instead of failing.
+tap "Open a Google Drive file"
+expect_any "Connect Google Drive|Finish the Google setup"
+screen 2-drive
+texts | grep -oE 'text="[^"]{4,}"' | head -20
+if texts | grep -qF "Connect Google Drive"; then
+  tap "Connect"
+  sleep 12
+  echo "After Connect:"; texts | grep -oE '(package|text)="[^"]{4,}"' | sort -u | head -20
+  screen 2-google
+  "$adb" shell input keyevent KEYCODE_BACK
+  sleep 2
+fi
+"$adb" shell am force-stop "$app"
+"$adb" shell am start -W -n "$app/.MainActivity"
+expect "Welcome to Rock"
+tap "Menu"
+expect "Recent files"
 tap "New file"
 sleep 2
 "$adb" shell input text "Hello"
@@ -50,6 +76,8 @@ expect "Hello"
 
 # A new file is saved through Android's file picker, then again directly.
 tap "Save"
+expect "On this phone"
+tap "On this phone"
 expect "Hello.md"
 screen 4-picker
 tap "[Ss][Aa][Vv][Ee]"

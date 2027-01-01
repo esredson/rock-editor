@@ -3,16 +3,41 @@
 A clean text editor for Android that formats markdown as you write.
 
 - **Formatted lines.** Markdown signs are hidden. Put the cursor on a formatted line and tap the pencil beside it to see and edit its markdown. Leaving the line formats it again.
-- **Links** to the web, `[site](https://example.com)`, and to files, `[plan](../Work/plan.md)`. After you type `[text](`, a bar offers your recent files and the file picker. Put the cursor on a link to open it.
+- **Links** to the web, `[site](https://example.com)`, and to files, `[plan](../Work/plan.md)`. After you type `[text](`, a bar offers local files, Google Drive and your recent files. Put the cursor on a link to open it.
 - **Tabs** at the top. A `*` marks a file with unsaved changes, and the save icon lights up.
-- **Menu** at the top left, with recent files, *Open a file* and *New file*.
+- **Google Drive**, inside the app: open a file, save a new one, link to one. You edit a copy on the phone, so the internet is never needed to write.
+- **Menu** at the top left, with recent files, local files, Google Drive and *New file*.
 - Code blocks with colors, checkboxes, light and dark themes. Unsaved text is still there if Android closes the app.
 
-The app asks for no permissions and never goes online. It reads and writes only the files you pick.
+The app goes online only for Google Drive, and only if you connect it. On the phone it reads and writes only the files you pick.
 
 ## Install
 
 Android 8 or later. Every push builds an APK (Actions, latest run, *rock-editor*). Publishing a release on GitHub adds the APK to it a few minutes later.
+
+## Connect Google Drive
+
+Google has to know the app before it lets it in. This is done once, in a browser, with the Google account whose Drive you want to use.
+
+1. Open [Personal mode onboarding](https://console.cloud.google.com/auth/overview/personal) in Google Cloud. Create a project, choose the application type **Android**, and enter:
+   - Package name: `com.esredson.rockeditor`
+   - SHA-1 fingerprint: `15:77:9B:E0:F6:B9:D3:F3:CB:4F:3C:69:8D:BE:DA:71:EB:58:29:1A`
+2. Accept the terms and press Continue. Rock doesn't need the client ID that Google shows.
+3. Open the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com), check that the same project is selected at the top, and press **Enable**.
+4. In Rock, open the menu, *Open a Google Drive file*, *Connect*, and choose the same account. It can take a few minutes until Google knows the new app.
+
+Personal mode works only for the account that made the project, and can't be changed later. To let other people in, make a normal project under [Google Auth Platform](https://console.cloud.google.com/auth/overview) instead: audience *External*, the scope `https://www.googleapis.com/auth/drive`, an Android client with the same two values, and the people added as test users. Google then asks them to connect again every 7 days while the project is in testing.
+
+If you sign the app with your own key, use that key's SHA-1. Rock shows its own values when Google doesn't recognize it.
+
+### How syncing works
+
+The icon at the top right shows the state of a Google Drive file: in step (a check), waiting, syncing (turning), or failed (a red exclamation mark). Tap it to sync at any moment.
+
+- Rock syncs about 3 seconds after you stop typing, when you open or return to the app, and when the internet comes back. It doesn't sync while it is closed.
+- The copies are in the app's private folder, not in Android's cache, because Android may empty the cache and take unsynced text with it. Copies no longer in use are removed.
+- If a file changed on both sides, Rock overwrites nothing and asks which version to keep.
+- Only text files open. Google Docs and Sheets can be linked to, and open in their own app.
 
 ## Build
 
@@ -30,8 +55,10 @@ Or open the folder in Android Studio and press Run: the built editor is already 
 | `web/src` | The editor, built on [CodeMirror](https://codemirror.net) |
 | `web/src/livemd.js` | Hiding markdown, and the line in markdown mode |
 | `web/src/links.js` | Link paths |
+| `web/src/drive.js` | Google Drive requests, copies and syncing |
+| `web/src/browser.js` | The Google Drive screen |
 | `web/test` | Tests, run in Chrome as on a phone: `npm test` |
-| `app/src/main/java` | The Android side: files, back button, remembered tabs |
+| `app/src/main/java` | The Android side: files, Google sign-in, back button, remembered tabs |
 | `app/src/main/assets/www` | The built editor. Don't edit it by hand |
 | `ci` | Starts the app on an emulator and checks it |
 

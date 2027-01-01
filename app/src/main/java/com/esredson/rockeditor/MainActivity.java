@@ -2,11 +2,17 @@ package com.esredson.rockeditor;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.AtomicFile;
@@ -24,6 +30,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -34,10 +41,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,15 +57,19 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net/www/";
     private static final String FALLBACK = "file:///android_asset/www/";
-    private static final String UTF8_BOM = "UTF-8-BOM";
     private static final String EXTRA_INITIAL_URI = "android.provider.extra.INITIAL_URI";
     private static final int PICK_OPEN = 1;
     private static final int PICK_SAVE = 2;
+    private static final int GOOGLE_CONSENT = 3;
     private static final int MAX_BYTES = 5 * 1024 * 1024;
 
     private final ExecutorService files = Executors.newSingleThreadExecutor();
+    private final ExecutorService network = Executors.newFixedThreadPool(3);
     private WebView web;
     private AtomicFile session;
+    private File copies;
+    private Drive drive;
+    private ConnectivityManager.NetworkCallback online;
     private volatile boolean dark;
     private boolean ready;
     private int pendingPick;
@@ -69,6 +79,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         session = new AtomicFile(new File(getFilesDir(), "session.json"));
+        copies = new File(getFilesDir(), "drive");
+        drive = new Drive(this, GOOGLE_CONSENT);
         dark = isNight(getResources().getConfiguration());
 
         web = new WebView(this);
@@ -84,6 +96,25 @@ public class MainActivity extends Activity {
 
         if (state == null) takeFileFrom(getIntent());
         web.loadUrl(ORIGIN + "index.html");
+        watchNetwork();
+    }
+
+    /** Tells the page when the internet is back, so that waiting changes are synced. */
+    private void watchNetwork() {
+        online = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network net) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        MainActivity.this.run("Rock.online()");
+                    }
+                });
+            }
+        };
+        NetworkRequest internet = new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
+        getSystemService(ConnectivityManager.class).registerNetworkCallback(internet, online);
     }
 
     @Override
@@ -109,7 +140,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(online);
         files.shutdown();
+        network.shutdownNow();
         web.destroy();
         super.onDestroy();
     }
@@ -197,6 +230,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == GOOGLE_CONSENT) drive.onConsent(data);
         if (request != PICK_OPEN && request != PICK_SAVE) return;
         int id = pendingPick;
         pendingPick = 0;
@@ -221,7 +255,7 @@ public class MainActivity extends Activity {
     /* ---------- talking to the page ---------- */
 
     private void run(String script) {
-        if (ready) web.evaluateJavascript(script, null);
+        if (ready && !isDestroyed()) web.evaluateJavascript(script, null);
     }
 
     private void answer(final int id, final JSONObject reply) {
@@ -271,27 +305,88 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String loadSession() {
-            synchronized (session) {
-                try {
-                    return new String(session.readFully(), StandardCharsets.UTF_8);
-                } catch (IOException none) {
-                    return "";
-                }
-            }
+            return load(session);
         }
 
         @JavascriptInterface
         public void saveSession(String json) {
-            synchronized (session) {
-                FileOutputStream out = null;
-                try {
-                    out = session.startWrite();
-                    out.write(json.getBytes(StandardCharsets.UTF_8));
-                    session.finishWrite(out);
-                } catch (IOException full) {
-                    if (out != null) session.failWrite(out);
-                }
+            store(session, json);
+        }
+
+        /* The copies of Google Drive files: one JSON file each, named after the file's id. */
+
+        @JavascriptInterface
+        public String copies() {
+            JSONArray all = new JSONArray();
+            File[] found = copies.listFiles();
+            if (found != null) for (File file : found) {
+                String name = file.getName();
+                // An interrupted write leaves only the backup, which AtomicFile reads by the base name.
+                if (name.endsWith(".json.bak")) name = name.substring(0, name.length() - 4);
+                else if (!name.endsWith(".json") || new File(copies, name + ".bak").exists()) continue;
+                String json = load(new AtomicFile(new File(copies, name)));
+                if (!json.isEmpty()) all.put(json);
             }
+            return all.toString();
+        }
+
+        @JavascriptInterface
+        public boolean saveCopy(String id, String json) {
+            return (copies.isDirectory() || copies.mkdirs()) && store(copyOf(id), json);
+        }
+
+        @JavascriptInterface
+        public void deleteCopy(String id) {
+            synchronized (copies) {
+                copyOf(id).delete();
+            }
+        }
+
+        @JavascriptInterface
+        public void drive(final int id, final String request) {
+            inNetwork(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        answer(id, drive.call(new JSONObject(request)));
+                    } catch (JSONException | RuntimeException e) {
+                        answer(id, error("failed"));
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void disconnect(final int id) {
+            inNetwork(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        answer(id, drive.disconnect());
+                    } catch (JSONException | RuntimeException e) {
+                        answer(id, error("failed"));
+                    }
+                }
+            });
+        }
+
+        /** What Google Cloud asks for to recognize this app. */
+        @JavascriptInterface
+        public String identity() {
+            JSONObject json = new JSONObject();
+            put(json, "name", getPackageName());
+            put(json, "sha1", fingerprint());
+            return json.toString();
+        }
+
+        @JavascriptInterface
+        public void copyText(final String text) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Rock Editor", text));
+                }
+            });
         }
 
         @JavascriptInterface
@@ -362,6 +457,57 @@ public class MainActivity extends Activity {
         if (!files.isShutdown()) files.execute(work);
     }
 
+    private void inNetwork(Runnable work) {
+        if (!network.isShutdown()) network.execute(work);
+    }
+
+    /* ---------- Rock's own files ---------- */
+
+    private AtomicFile copyOf(String id) {
+        if (!id.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException("Not a file id");
+        return new AtomicFile(new File(copies, id + ".json"));
+    }
+
+    private String load(AtomicFile file) {
+        synchronized (copies) {
+            try {
+                return new String(file.readFully(), StandardCharsets.UTF_8);
+            } catch (IOException none) {
+                return "";
+            }
+        }
+    }
+
+    private boolean store(AtomicFile file, String text) {
+        synchronized (copies) {
+            FileOutputStream out = null;
+            try {
+                out = file.startWrite();
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+                file.finishWrite(out);
+                return true;
+            } catch (IOException full) {
+                if (out != null) file.failWrite(out);
+                return false;
+            }
+        }
+    }
+
+    @SuppressWarnings({"deprecation", "PackageManagerGetSignatures"})
+    private String fingerprint() {
+        try {
+            byte[] key = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES).signatures[0].toByteArray();
+            StringBuilder text = new StringBuilder();
+            for (byte b : MessageDigest.getInstance("SHA-1").digest(key)) {
+                if (text.length() > 0) text.append(':');
+                text.append(String.format("%02X", b));
+            }
+            return text.toString();
+        } catch (PackageManager.NameNotFoundException | GeneralSecurityException impossible) {
+            return "";
+        }
+    }
+
     private void openOutside(Uri uri, String mime) {
         String scheme = String.valueOf(uri.getScheme()).toLowerCase();
         Intent intent = new Intent(Intent.ACTION_VIEW);
@@ -428,41 +574,17 @@ public class MainActivity extends Activity {
             return error("gone");
         }
 
-        String text;
-        String charset = "UTF-8";
-        if (startsWith(bytes, 0xEF, 0xBB, 0xBF)) {
-            charset = UTF8_BOM;
-            text = new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
-        } else if (startsWith(bytes, 0xFF, 0xFE) || startsWith(bytes, 0xFE, 0xFF)) {
-            charset = "UTF-16";
-            text = new String(bytes, StandardCharsets.UTF_16);
-        } else {
-            for (byte b : bytes) if (b == 0) return error("binary");
-            try {
-                text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            } catch (CharacterCodingException older) {
-                charset = "windows-1252"; // how older Windows programs save text
-                text = new String(bytes, Charset.forName(charset));
-            }
-        }
         JSONObject reply = new JSONObject();
-        put(reply, "text", text);
-        put(reply, "charset", charset);
-        return reply;
-    }
-
-    private static boolean startsWith(byte[] bytes, int... start) {
-        if (bytes.length < start.length) return false;
-        for (int i = 0; i < start.length; i++) if ((bytes[i] & 0xFF) != start[i]) return false;
-        return true;
+        try {
+            return TextCodec.decode(bytes, reply) ? reply : error("binary");
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     private JSONObject writeText(Uri uri, String text, String charset) {
-        // A character the file's old encoding doesn't have turns the file into UTF-8.
-        if (!charset.equals(UTF8_BOM) && !Charset.forName(charset).newEncoder().canEncode(text)) charset = "UTF-8";
-        byte[] bytes = charset.equals(UTF8_BOM)
-                ? ("\uFEFF" + text).getBytes(StandardCharsets.UTF_8)
-                : text.getBytes(Charset.forName(charset));
+        charset = TextCodec.charsetFor(text, charset);
+        byte[] bytes = TextCodec.encode(text, charset);
         try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) { // "t" cuts off the old text
             if (out == null) return error("denied");
             out.write(bytes);

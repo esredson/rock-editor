@@ -136,7 +136,7 @@ expect "Hello"
 # The bar at the bottom: it undoes and redoes, and its search opens above it.
 expect 'Line 1 of 1'
 tap "Search"
-expect "Find in this file"
+expect "Close search"
 "$adb" shell input text "hell"
 expect "1/1"
 screen 3-search

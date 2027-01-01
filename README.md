@@ -15,7 +15,7 @@ The app goes online only for Google Drive, and only if you connect it. On the ph
 
 ## Install
 
-Android 8 or later. Every push builds an APK (Actions, latest run, *rock-editor*). Publishing a release on GitHub adds the APK to it a few minutes later.
+Android 8 or later. Every push builds an APK (Actions, latest run, *rock-editor*). When `versionName` in `app/build.gradle` changes on `main` (raise `versionCode` too, or Android refuses the update), GitHub publishes the new version on the Releases page by itself, after all checks pass.
 
 ## Connect Google Drive
 

@@ -78,6 +78,21 @@ screen 3-new-file
 "$adb" shell am start -W -n "$app/.MainActivity"
 expect "Hello"
 
+# It starts again every time, also right after being stopped.
+for n in $(seq 15); do
+  "$adb" shell am force-stop "$app"
+  "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
+  sleep $((n % 4))
+  front=$("$adb" shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' || true)
+  if ! grep -qF "$app" <<<"$front"; then
+    echo "Start $n: in front is $front"
+    "$adb" shell dumpsys activity exit-info "$app" | head -40
+    why; exit 1
+  fi
+done
+echo "starts: 15 of 15"
+expect "Hello"
+
 # A new file is saved through Android's file picker, then again directly.
 tap "Save"
 expect "On this phone"

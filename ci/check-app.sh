@@ -65,7 +65,7 @@ for _ in $(seq 24); do
 done
 
 "$adb" install -r "$1"
-"$adb" logcat -c
+"$adb" logcat -c || true # Android sometimes refuses, and it is only tidying
 "$adb" shell am start -W -n "$app/.MainActivity"
 expect "Welcome to Rock"
 screen 1-start

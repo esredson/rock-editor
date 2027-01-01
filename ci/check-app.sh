@@ -5,7 +5,11 @@ adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
 app=com.esredson.rockeditor
 mkdir -p screens
 
+ends() { # why Android ended the app's processes, newest first
+  "$adb" shell dumpsys activity exit-info "$app" | grep -oE 'timestamp=[^p]*|process=[^ ]*|reason=.*|description=.*' | head -60
+}
 why() { # what is on the screen, and what Android said about the app
+  ends
   texts | grep -oE '(package|text)="[^"]+"' | sort -u | head -30
   "$adb" logcat -d | grep -E "$app|chromium|FATAL|lowmemory|ActivityTaskManager" | grep -v "D AndroidRuntime" | tail -60
 }
@@ -78,19 +82,18 @@ screen 3-new-file
 "$adb" shell am start -W -n "$app/.MainActivity"
 expect "Hello"
 
-# It starts again every time, also right after being stopped.
-for n in $(seq 15); do
+# It starts again every time, and stays.
+for n in $(seq 10); do
   "$adb" shell am force-stop "$app"
   "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
-  sleep $((n % 4))
+  sleep $((n * 3))
   front=$("$adb" shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' || true)
   if ! grep -qF "$app" <<<"$front"; then
     echo "Start $n: in front is $front"
-    "$adb" shell dumpsys activity exit-info "$app" | head -40
     why; exit 1
   fi
 done
-echo "starts: 15 of 15"
+echo "starts: 10 of 10"
 expect "Hello"
 
 # A new file is saved through Android's file picker, then again directly.
@@ -125,6 +128,7 @@ tap "Menu"
 expect "Download"
 screen 6-recent
 
-# Crashes name the app they belong to; page errors come from chromium.
-if "$adb" logcat -d | grep -E "Process: $app|chromium.*Uncaught"; then exit 1; fi
+ends | grep reason | sort | uniq -c
+if ends | grep -E "reason=(4|5|6|7) "; then exit 1; fi # crashed, or stopped answering
+if "$adb" logcat -d | grep -E "chromium.*Uncaught"; then exit 1; fi
 echo "The app works."

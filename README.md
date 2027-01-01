@@ -12,7 +12,7 @@ The app asks for no permissions and never goes online. It reads and writes only 
 
 ## Install
 
-Android 8 or later. Every push builds an APK (Actions, latest run, *rock-editor*). A tag such as `v1.0` puts it on the Releases page.
+Android 8 or later. Every push builds an APK (Actions, latest run, *rock-editor*). Publishing a release on GitHub adds the APK to it a few minutes later.
 
 ## Build
 
@@ -35,4 +35,12 @@ Or open the folder in Android Studio and press Run: the built editor is already 
 | `app/src/main/assets/www` | The built editor. Don't edit it by hand |
 | `ci` | Starts the app on an emulator and checks it |
 
-`app/debug.keystore` is a debug key with a public password, so that updates install over each other. Make a private key before publishing the app in a store.
+`app/debug.keystore` is a debug key with a public password, so that updates install over each other. To sign with a private key, see [Private key](#private-key).
+
+## Private key
+
+Anyone can sign an app with the public key in this repository, and Android would accept it as an update of Rock. To prevent that:
+
+1. Run `keytool -genkeypair -keystore rock.keystore -alias rock -keyalg RSA -validity 10950` and keep the file and its password safe.
+2. In the repository, under Settings, Secrets and variables, Actions, add `KEYSTORE_BASE64` (the output of `base64 -w0 rock.keystore`) and `KEYSTORE_PASSWORD`.
+3. Uninstall Rock once, because Android doesn't update an app to a different key. Save your files first.

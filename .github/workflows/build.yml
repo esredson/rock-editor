@@ -2,9 +2,8 @@ name: Build
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -12,6 +11,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,8 +28,16 @@ jobs:
       - name: Test the editor
         working-directory: web
         run: npm test
+      # With the secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD set, the app is signed with your private key.
+      - name: Use the private key, if there is one
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d >"$RUNNER_TEMP/private.keystore"
+          echo "ROCK_KEYSTORE=$RUNNER_TEMP/private.keystore" >>"$GITHUB_ENV"
       - name: Build the APK
         run: ./gradlew --no-daemon assembleRelease
+        env:
+          ROCK_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       - run: cp app/build/outputs/apk/release/app-release.apk rock-editor.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -58,9 +67,9 @@ jobs:
           name: phone-screens
           path: screens
 
-  # A tag such as v1.0 publishes the APK on the Releases page.
+  # Publishing a release on GitHub adds the APK to it.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release'
     needs: phone
     runs-on: ubuntu-latest
     permissions:
@@ -69,7 +78,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rock-editor
-      - run: gh release create "$GITHUB_REF_NAME" rock-editor.apk --title "Rock Editor $GITHUB_REF_NAME" --generate-notes
+      - run: gh release upload "$TAG" rock-editor.apk --clobber
         env:
+          TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

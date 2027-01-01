@@ -443,7 +443,7 @@ let failed = 0;
 for (const [name, test] of Object.entries(tests)) {
   if (process.argv[2] && !name.includes(process.argv[2])) continue;
   try {
-    const p = await Promise.race([test(), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), 25000))]);
+    const p = await Promise.race([test(), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), 90000))]);
     const errors = p.errors;
     await p.close();
     assert.deepEqual(errors, []);

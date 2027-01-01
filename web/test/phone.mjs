@@ -97,6 +97,7 @@ export async function phone(options = {}) {
     lines: () => page.evaluate(() => [...document.querySelectorAll(".cm-line")].map((l) => l.innerText.replace(/\n$/, ""))),
     // Taps the end of the visible text of a line.
     tapEnd: async (text) => {
+      await page.waitForTimeout(100); // any scrolling has ended
       await line(text).evaluate((el) => el.scrollIntoView({ block: "nearest" }));
       const box = await line(text).evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); const all = [...r.getClientRects()].filter((x) => x.width > 0); const b = all[all.length - 1]; return { x: b.right, y: (b.top + b.bottom) / 2 }; });
       await page.touchscreen.tap(box.x - 1, box.y);

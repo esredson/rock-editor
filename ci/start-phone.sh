@@ -4,7 +4,7 @@ set -euo pipefail
 export ANDROID_AVD_HOME="$HOME/.android/avd" # avdmanager and the emulator don't agree on a default
 mkdir -p "$ANDROID_AVD_HOME"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-image="system-images;android-34;google_apis;x86_64"
+image="system-images;android-36;google_apis;x86_64"
 yes | "$tools/sdkmanager" --licenses >/dev/null || true
 "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
 echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6 --force

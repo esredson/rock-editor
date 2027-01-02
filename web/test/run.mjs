@@ -570,8 +570,8 @@ const tests = {
     assert.ok(await p.page.evaluate(() => document.querySelector(".cm-scroller").scrollTop) > 1400);
     return p;
   },
-  async "Android finds editable text where a list item begins"() {
-    const p = await phone({ session: session("- item one\n- [ ] task\n  - [x] under\n\n10. num\n\n**bold** x") });
+  async "Android finds the text itself where a line begins"() {
+    const p = await phone({ session: session("plain\n- item one\n- [ ] task\n  - [x] under\n- **bold** x\n- [link](a.md)\n\n10. num\n\n**bold** y\n\n## Head") });
     const bad = await p.page.evaluate(() => [...document.querySelectorAll(".cm-line")].flatMap((line) => {
       const walk = document.createTreeWalker(line, 4);
       let text;
@@ -579,9 +579,11 @@ const tests = {
       if (!text) return [];
       const r = document.createRange();
       r.setStart(text, 0); r.setEnd(text, 1);
-      const b = r.getBoundingClientRect(), l = line.getBoundingClientRect();
-      return [[Math.max(l.left, b.left - 1), b.bottom - 1], [b.left, b.bottom - 1], [b.left + 1, b.bottom - 1], [b.left, b.top + 1], [l.left, l.bottom - 1], [l.left + 1, l.bottom - 1]]
-        .filter(([x, y]) => !document.elementFromPoint(x, y).isContentEditable).map(([x, y]) => `${line.innerText} ${x},${y}`);
+      const b = r.getBoundingClientRect();
+      return [-1, -0.6, 0, 1].filter((d) => {
+        const at = document.caretRangeFromPoint(b.left + d, b.bottom - 2);
+        return !document.elementFromPoint(b.left + d, b.bottom - 2).isContentEditable || at.startContainer !== text || at.startOffset;
+      }).map((d) => `${line.innerText} ${d}`);
     }));
     assert.deepEqual(bad, []);
     return p;

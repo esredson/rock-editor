@@ -37,7 +37,7 @@ export const rawLine = StateField.define({
 class Marker extends WidgetType {
   constructor(text, checked) { super(); this.text = text; this.checked = checked; }
   eq(o) { return o.text === this.text && o.checked === this.checked; }
-  toDOM() {
+  toDOM(view) {
     const el = document.createElement("span");
     el.className = this.text === "•" ? "r-marker r-bullet" : "r-marker";
     if (this.text) el.textContent = this.text;
@@ -49,36 +49,29 @@ class Marker extends WidgetType {
       box.setAttribute("aria-label", "Done");
       box.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
     }
-    el.appendChild(document.createElement("span")).className = "r-handle";
+    const handle = el.appendChild(document.createElement("span"));
+    handle.className = "r-handle";
+    const line = () => view.state.doc.lineAt(view.posAtDOM(el));
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("touchstart", (e) => holdToDrag(e, view, () => ({ kind: "item", from: line().from })), { passive: true });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (this.text) {
+        view.dispatch({ selection: { anchor: visibleStart(view.state, line()) } });
+        view.focus();
+      } else this.tick(view, line());
+    });
     return el;
+  }
+  tick(view, line) {
+    const m = /\[[ xX]\]/.exec(line.text), at = m && line.from + m.index + 1;
+    if (!m) return;
+    if (!keyboardOpen()) view.contentDOM.blur(); // or this tap opens it
+    view.dispatch({ changes: { from: at, to: at + 1, insert: this.checked ? " " : "x" }, userEvent: "input.toggle" });
   }
   ignoreEvent() { return true; }
 }
-
-// The signs have no listeners of their own. Chrome pulls a tap towards a small thing nearby that listens for
-// taps, so a tap on the first letter of an item would become one on its sign.
-const markerTouches = ViewPlugin.define((view) => {
-  const on = (type, run, options) => view.contentDOM.addEventListener(type, (e) => {
-    const marker = e.target.closest?.(".r-marker");
-    if (marker) run(e, () => view.state.doc.lineAt(view.posAtDOM(marker)));
-  }, options);
-  on("mousedown", (e) => e.preventDefault());
-  on("contextmenu", (e) => e.preventDefault());
-  on("touchstart", (e, lineNow) => holdToDrag(e, view, () => ({ kind: "item", from: lineNow().from })), { passive: true });
-  on("click", (e, lineNow) => {
-    e.preventDefault();
-    const line = lineNow();
-    const box = /^[\s>]*(?:[-*+]|\d+[.)])\s+\[([ xX])\]/.exec(line.text), at = box && line.from + box[0].length - 2;
-    if (box && e.target.closest(".r-marker").querySelector(".r-check")) {
-      if (!keyboardOpen()) view.contentDOM.blur(); // or this tap opens it
-      view.dispatch({ changes: { from: at, to: at + 1, insert: box[1] === " " ? "x" : " " }, userEvent: "input.toggle" });
-    } else {
-      view.dispatch({ selection: { anchor: visibleStart(view.state, line) } });
-      view.focus();
-    }
-  });
-  return {};
-});
 
 /* ---------- reading the syntax tree ---------- */
 
@@ -472,6 +465,6 @@ function rawAction(state, line) {
 }
 
 export const liveMarkdown = [
-  rawLine, collapsing, livePlugin, markerTouches, lineTools, foldButtons, lineActions.of(rawAction), keepCursorVisible, leaveSigns, afterFence,
+  rawLine, collapsing, livePlugin, lineTools, foldButtons, lineActions.of(rawAction), keepCursorVisible, leaveSigns, afterFence,
   Prec.high(keymap.of([{ key: "Backspace", run: backspace }, { key: "Enter", run: enter }])),
 ];

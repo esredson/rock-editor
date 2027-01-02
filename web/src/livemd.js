@@ -282,6 +282,8 @@ const livePlugin = ViewPlugin.fromClass(class {
         seen.add(start);
         const names = [...cls];
         if (start === raw) names.push("r-raw");
+        // Nothing after its sign: the cursor is drawn at the image beside the sign.
+        else if (found.hides.some((h) => h.line === start && h.widget && h.to === state.doc.lineAt(start).to)) names.push("r-bare");
         deco.push(Decoration.line({
           class: names.join(" "),
           attributes: depth ? { style: `--depth:${depth}` } : undefined,
@@ -297,9 +299,6 @@ const livePlugin = ViewPlugin.fromClass(class {
         const range = Decoration.replace({ widget: h.widget }).range(h.from, h.to);
         deco.push(range);
         atoms.push(range);
-        // The text of a list item, in an element of its own: see .r-body.
-        const end = h.widget ? state.doc.lineAt(h.to).to : h.to;
-        if (end > h.to) deco.push(Decoration.mark({ class: "r-body", inclusiveStart: true }).range(h.to, end));
       }
       for (let pos = from; pos <= to;) {
         const line = state.doc.lineAt(pos), d = wrapIndent(line, found.lines.get(line.from)?.cls, line.from === raw);

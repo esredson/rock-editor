@@ -125,7 +125,9 @@ header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px
    be as close: a list item's sign keeps its distance, and the invisible images that CodeMirror puts on both
    sides of hidden signs stand half a pixel inside the text (no more: the cursor is drawn where they are). */
 .r-marker{min-width:calc(1.55em - 8px);margin-right:8px}
-.r-marker+.cm-widgetBuffer:not(:last-child),.cm-widgetBuffer:first-child:has(+[contenteditable=false]:empty),.cm-widgetBuffer:first-child+[contenteditable=false]:empty+.cm-widgetBuffer{margin:0 -.5px 0 .5px}
+.r-marker+.cm-widgetBuffer:not(:last-child),.cm-widgetBuffer:first-child:has(+[contenteditable=false]:empty),.cm-widgetBuffer:first-child+[contenteditable=false]:empty+.cm-widgetBuffer{margin:0 -.5px 0 .5px;visibility:hidden}
+.r-marker+.cm-widgetBuffer:has(+.r-link,+.r-body>.r-link:first-child){margin:0 calc(-.36em - .5px) 0 calc(.36em + .5px)}
+.r-marker+.cm-widgetBuffer:has(+.r-code,+.r-body>.r-code:first-child){margin:0 calc(-.3em - .5px) 0 calc(.3em + .5px)}
 .r-body{padding-left:4px;margin-left:-4px}
 /* hidden signs never take a touch either */
 .cm-widgetBuffer,.cm-line [contenteditable=false]{pointer-events:none}

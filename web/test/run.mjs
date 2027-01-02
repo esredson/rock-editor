@@ -571,7 +571,7 @@ const tests = {
     return p;
   },
   async "Android finds the text itself where a line begins"() {
-    const p = await phone({ session: session("plain\n- item one\n- [ ] task\n  - [x] under\n- **bold** x\n- [link](a.md)\n\n10. num\n\n**bold** y\n\n## Head") });
+    const p = await phone({ session: session("plain\n- item one\n- [ ] task\n  - [x] under\n- **bold** x\n- [link](a.md) x\n- `code` x\n- *em* x\n\n10. num\n\n**bold** y\n\n## Head") });
     const bad = await p.page.evaluate(() => [...document.querySelectorAll(".cm-line")].flatMap((line) => {
       const walk = document.createTreeWalker(line, 4);
       let text;
@@ -580,7 +580,11 @@ const tests = {
       const r = document.createRange();
       r.setStart(text, 0); r.setEnd(text, 1);
       const b = r.getBoundingClientRect();
-      return [-1, -0.6, 0, 1].filter((d) => {
+      // The invisible images are where the cursor is drawn: they have to stay at the text.
+      const astray = [...line.querySelectorAll(".cm-widgetBuffer")].filter((i) => i.compareDocumentPosition(text) & 4 && !i.nextElementSibling?.matches(".r-marker") && Math.abs(i.getBoundingClientRect().left - b.left) > 1);
+      if (astray.length) return [`${line.innerText}: image ${astray[0].getBoundingClientRect().left - b.left}`];
+      const gap = line.querySelector(".r-marker") ? [-5] : [];
+      return [...gap, -1, -0.6, 0, 1].filter((d) => {
         const at = document.caretRangeFromPoint(b.left + d, b.bottom - 2);
         return !document.elementFromPoint(b.left + d, b.bottom - 2).isContentEditable || at.startContainer !== text || at.startOffset;
       }).map((d) => `${line.innerText} ${d}`);

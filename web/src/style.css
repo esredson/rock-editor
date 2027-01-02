@@ -112,11 +112,9 @@ header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px
 /* To show its options (Cut, Paste...), Android asks what is at the left edge of the selection, rounded to a
    whole pixel, so a little to the left of the first letter. The answer must be that letter, so nothing else may
    be as close: a list item's sign keeps its distance, and the invisible images that CodeMirror puts on both
-   sides of hidden signs stand aside. */
+   sides of hidden signs stand half a pixel inside the text (no more: the cursor is drawn where they are). */
 .r-marker{min-width:calc(1.55em - 8px);margin-right:8px}
-.r-marker+.cm-widgetBuffer:has(+.r-body){margin:0 8px 0 -8px}
-.cm-widgetBuffer:has(+[contenteditable=false]:empty){margin-left:-8px}
-[contenteditable=false]:empty+.cm-widgetBuffer{margin-right:8px}
+.r-marker+.cm-widgetBuffer:not(:last-child),.cm-widgetBuffer:first-child:has(+[contenteditable=false]:empty),.cm-widgetBuffer:first-child+[contenteditable=false]:empty+.cm-widgetBuffer{margin:0 -.5px 0 .5px}
 .r-body{padding-left:4px;margin-left:-4px}
 /* hidden signs never take a touch either */
 .cm-widgetBuffer,.cm-line [contenteditable=false]{pointer-events:none}

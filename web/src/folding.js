@@ -2,6 +2,8 @@
 import { EditorState, MapMode, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import { icon } from "./dom.js";
+import { holdToDrag } from "./dragging.js";
+import { keyboardOpen } from "./keyboard.js";
 
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*$/, FENCE = /^\s*(`{3,}|~{3,})/;
 
@@ -49,7 +51,7 @@ export function headingFor(doc, link) {
   return allHeadings(doc).find((h) => h.link && short(h.link) === short(wanted));
 }
 
-const toggleHeading = StateEffect.define();
+export const toggleHeading = StateEffect.define();
 const setCollapsed = StateEffect.define();
 
 const hide = Decoration.replace({});
@@ -110,11 +112,14 @@ export const collapsing = [folding, guard];
 // The position to use instead of one at the end of hidden text.
 export const beforeHidden = (state, pos) => state.field(folding).ranges.find((h) => h.end === pos)?.to ?? pos;
 
-export const canCollapse = (state, line) => headings(state.doc).some((h) => h.from === line.from);
+export const isHeading = (state, line) => allHeadings(state.doc).some((h) => h.from === line.from);
 
 function toggle(view, from) {
   const h = headings(view.state.doc).find((x) => x.from === from);
   if (!h) return;
+  // With the cursor still in the text but the keyboard closed, this tap would open the keyboard, and
+  // Android would scroll to the cursor.
+  if (!keyboardOpen()) view.contentDOM.blur();
   const { anchor, head } = view.state.selection.main, hides = (p) => p > h.to && p <= h.end;
   const closing = !view.state.field(folding).collapsed.some((x) => x.from === from);
   view.dispatch({
@@ -124,7 +129,8 @@ function toggle(view, from) {
   });
 }
 
-// The "-" or "+" at the right of every heading that has something under it.
+// At the right of every heading: "-" or "+", or six dots when there is nothing under it. Holding any of
+// them drags the heading with its section.
 export const foldButtons = ViewPlugin.fromClass(class {
   constructor(view) {
     this.view = view;
@@ -135,6 +141,11 @@ export const foldButtons = ViewPlugin.fromClass(class {
       const button = e.target.closest("button");
       if (button) toggle(view, Number(button.dataset.from));
     });
+    this.box.addEventListener("contextmenu", (e) => e.preventDefault());
+    this.box.addEventListener("touchstart", (e) => {
+      const button = e.target.closest("button");
+      if (button) holdToDrag(e, view, () => ({ kind: "section", from: Number(button.dataset.from) }));
+    }, { passive: true });
     this.place();
   }
   update(u) { if (u.docChanged || u.geometryChanged || u.viewportChanged || u.transactions.length) this.place(); }
@@ -145,11 +156,11 @@ export const foldButtons = ViewPlugin.fromClass(class {
         const { state, viewport } = view, { collapsed, ranges } = state.field(folding);
         const box = view.scrollDOM.getBoundingClientRect(), left = view.contentDOM.getBoundingClientRect().right - box.left;
         const seen = [];
-        for (const h of headings(state.doc)) {
+        for (const h of allHeadings(state.doc)) {
           if (h.to < viewport.from || h.from > viewport.to || ranges.some((r) => h.from > r.to && h.from <= r.end)) continue;
           const at = view.coordsAtPos(h.from, 1);
           if (!at) continue;
-          seen.push({ from: h.from, title: h.title, closed: collapsed.some((c) => c.from === h.from), left, top: (at.top + at.bottom) / 2 - box.top + view.scrollDOM.scrollTop });
+          seen.push({ from: h.from, empty: h.end === h.to, title: h.title, closed: collapsed.some((c) => c.from === h.from), left, top: (at.top + at.bottom) / 2 - box.top + view.scrollDOM.scrollTop });
         }
         return seen;
       },
@@ -159,9 +170,9 @@ export const foldButtons = ViewPlugin.fromClass(class {
           const b = this.box.children[i] || this.box.appendChild(Object.assign(document.createElement("button"), { type: "button" }));
           b.style.transform = `translate(${h.left}px, ${h.top}px)`;
           b.dataset.from = h.from;
-          const look = h.closed ? "plus" : "minus";
+          const look = h.empty ? "grip" : h.closed ? "plus" : "minus";
           if (b.className !== look) { b.className = look; b.replaceChildren(icon(look)); }
-          b.setAttribute("aria-label", `${h.closed ? "Expand" : "Collapse"} ${h.title}`);
+          b.setAttribute("aria-label", `${h.empty ? "Move" : h.closed ? "Expand" : "Collapse"} ${h.title}`);
         });
       },
     });

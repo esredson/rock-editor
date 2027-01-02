@@ -126,11 +126,11 @@ const tests = {
   },
   async "checkboxes tick"() {
     const p = await phone({ session: session("- [ ] milk\n- [x] eggs") });
-    await p.page.locator(".r-check").first().tap();
+    await p.page.locator(".r-check").first().tap({ force: true });
     assert.equal(await p.doc(), "- [x] milk\n- [x] eggs");
     return p;
   },
-  async "a changed file shows * until it is saved"() {
+  async "a changed file lights the save icon until it is saved"() {
     const uri = S + "Notes%2Fa.md";
     const p = await phone({ files: { [uri]: "one\r\ntwo" } });
     await p.fake((u) => fake.picks.push(u), uri);
@@ -141,7 +141,7 @@ const tests = {
     assert.equal(await p.page.locator("#save").isDisabled(), true);
     await p.tapEnd("two");
     await p.type("!");
-    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md*");
+    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md");
     await p.page.locator("#save").tap();
     await p.page.waitForFunction(() => document.querySelector("#save").disabled);
     assert.equal(await p.tab(), "a.md");
@@ -260,7 +260,7 @@ const tests = {
     const p = await phone({ session: session("x", { uri: a, name: "a.md" }), files: { [a]: "x" } });
     await p.tapEnd("x");
     await p.type("y");
-    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md*");
+    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md");
     assert.equal(await p.fake((u) => fake.files[u], a), "x");
     await p.page.waitForFunction((u) => fake.files[u] === "xy" && document.querySelector("#save").disabled, a, { timeout: 5000 });
     assert.equal((await p.tab()).trim(), "a.md");
@@ -486,6 +486,7 @@ const tests = {
   async "the cursor passes over collapsed text"() {
     const p = await phone({ session: session("# A\n\na1\n\n# C\n\nc1") });
     await p.tapEnd("A");
+    await p.key("End");
     await p.fold("Collapse A").tap();
     await p.key("ArrowRight");
     assert.equal(await p.place(), "4/7");
@@ -526,6 +527,165 @@ const tests = {
     await p.page.locator("#find-close").tap();
     await p.type("!"); // replaces nothing
     assert.match(await p.doc(), /\nfind! me\n/);
+    return p;
+  },
+
+  async "a separator line under some text makes no heading of it"() {
+    const p = await phone({ session: session("one\ntwo\n===\n\nthree\n---\n\nfour") });
+    assert.equal(await p.page.locator(".r-h").count(), 0);
+    assert.equal(await p.page.locator(".r-hr").count(), 1);
+    return p;
+  },
+  async "Enter before bold text or a link takes its hidden signs along"() {
+    for (const [text, want] of [["**bold** x", "\n**bold** x"], ["- **bold** x", "- \n- **bold** x"], ["1. bold\n2. b", "1. \n2. bold\n3. b"], ["- [ ] bold", "- [ ] \n- [ ] bold"], ["## **bold** x", "\n## **bold** x"], ["[bold](a.md)", "\n[bold](a.md)"], ["***bold***", "\n***bold***"]]) {
+      const p = await phone({ session: session("a\n\n" + text) });
+      await p.tapEnd("bold");
+      await p.key("Home");
+      await p.key("Enter");
+      assert.equal(await p.doc(), "a\n\n" + want);
+      await p.close();
+    }
+    return phone({ session: session("a") });
+  },
+  async "collapsing never scrolls to a cursor that is out of sight"() {
+    const text = "# Top\n\ncursor\n\n" + Array.from({ length: 12 }, (_, i) => `## H${i}\n\n` + "text\n".repeat(8)).join("\n");
+    const p = await phone({ session: session(text) });
+    const at = (name) => p.page.evaluate((n) => [...document.querySelectorAll(".r-h")].find((h) => h.innerText === n)?.getBoundingClientRect().top, name);
+    const tap = async (name) => { const b = await p.fold(name).boundingBox(); await p.page.touchscreen.tap(b.x + 20, b.y + 20); await p.page.waitForTimeout(150); };
+    await p.tapEnd("cursor");
+    await p.page.evaluate(() => { document.querySelector(".cm-scroller").scrollTop = 1500; });
+    await p.page.waitForTimeout(200);
+    const name = await p.page.evaluate(() => [...document.querySelectorAll(".r-h")].map((h) => [h.innerText, h.getBoundingClientRect().top]).find(([, y]) => y > 120)[0]);
+    const before = await at(name);
+    await tap("Collapse " + name);
+    assert.ok(Math.abs((await at(name)) - before) < 2);
+    assert.equal(await p.page.evaluate(() => document.activeElement === document.body), true); // so no keyboard opens
+    await tap("Expand " + name);
+    assert.ok(Math.abs((await at(name)) - before) < 2);
+    // also when the keyboard opens for another reason, with the cursor out of sight
+    await p.page.evaluate(() => document.querySelector(".cm-content").focus({ preventScroll: true }));
+    await p.page.evaluate(() => { document.querySelector(".cm-scroller").scrollTop = 1500; });
+    await p.page.setViewportSize({ width: 393, height: 480 });
+    await p.page.waitForTimeout(200);
+    assert.ok(await p.page.evaluate(() => document.querySelector(".cm-scroller").scrollTop) > 1400);
+    return p;
+  },
+  async "Android finds editable text where a list item begins"() {
+    const p = await phone({ session: session("- item one\n- [ ] task\n  - [x] under\n\n10. num\n\n**bold** x") });
+    const bad = await p.page.evaluate(() => [...document.querySelectorAll(".cm-line")].flatMap((line) => {
+      const walk = document.createTreeWalker(line, 4);
+      let text;
+      while ((text = walk.nextNode()) && text.parentElement.closest(".r-marker"));
+      if (!text) return [];
+      const r = document.createRange();
+      r.setStart(text, 0); r.setEnd(text, 1);
+      const b = r.getBoundingClientRect(), l = line.getBoundingClientRect();
+      return [[Math.max(l.left, b.left - 1), b.bottom - 1], [b.left, b.bottom - 1], [b.left + 1, b.bottom - 1], [b.left, b.top + 1], [l.left, l.bottom - 1], [l.left + 1, l.bottom - 1]]
+        .filter(([x, y]) => !document.elementFromPoint(x, y).isContentEditable).map(([x, y]) => `${line.innerText} ${x},${y}`);
+    }));
+    assert.deepEqual(bad, []);
+    return p;
+  },
+
+  /* ---------- dragging ---------- */
+
+  async "list items are dragged, with what is under them"() {
+    const cases = [
+      // text, what, where, target, how far to the right, result
+      ["- a\n- b\n- c", "c", "above", "a", 0, "- c\n- a\n- b"],
+      ["- a\n- b\n- c", "a", "below", "c", 0, "- b\n- c\n- a"],
+      ["- a\n- b\n- c\n\nend", "a", "below", "c", 0, "- b\n- c\n- a\n\nend"],
+      ["- a\n  - a1\n  - a2\n- b\n- c", "a", "below", "b", 0, "- b\n- a\n  - a1\n  - a2\n- c"],
+      ["- a\n  - a1\n  - a2\n- b", "b", "above", "a2", 0, "- a\n  - a1\n  - b\n  - a2"],
+      ["- a\n  - a1\n  - a2\n- b", "a1", "below", "b", 0, "- a\n  - a2\n- b\n- a1"],
+      ["- a\n  - a1\n- b\n- c", "c", "below", "a1", 0, "- a\n  - a1\n- c\n- b"],
+      ["- a\n  - a1\n- b\n- c", "c", "below", "a1", 30, "- a\n  - a1\n  - c\n- b"], // to the right: one level deeper
+      ["- a\n  - a1\n  - a2", "a2", "below", "a2", -30, "- a\n  - a1\n- a2"], // in place, one level up
+      ["1. a\n2. b\n3. c", "c", "above", "a", 0, "1. c\n2. a\n3. b"],
+      ["5. a\n6. b\n7. c", "a", "below", "c", 0, "5. b\n6. c\n7. a"],
+      ["1. a\n1. b\n1. c", "a", "below", "c", 0, "1. b\n1. c\n1. a"],
+      ["1. a\n2. b\n\ntext\n\n- x\n- y", "y", "above", "b", 0, "1. a\n2. y\n3. b\n\ntext\n\n- x"],
+      ["1. a\n2. b\n3. c\n\ntext\n\n- x\n- y", "a", "below", "y", 0, "1. b\n2. c\n\ntext\n\n- x\n- y\n- a"],
+      ["- a\n\n- b\n\n- c\n\nend", "c", "above", "a", 0, "- c\n\n- a\n\n- b\n\nend"],
+      ["- a\n\n- b\n\n- c\n\nend", "a", "below", "c", 0, "- b\n\n- c\n\n- a\n\nend"],
+      ["- [ ] a\n- [x] b\n- [ ] c", "b", "below", "c", 0, "- [ ] a\n- [ ] c\n- [x] b"],
+      ["> - a\n> - b\n> - c", "c", "above", "a", 0, "> - c\n> - a\n> - b"],
+      ["- a\n  more of a\n- b", "a", "below", "b", 0, "- b\n- a\n  more of a"],
+      ["- a\n- b\n- c", "b", "below", "b", 0, "- a\n- b\n- c"], // put back
+      ["- only\n\ntext", "only", "below", "text", 0, "- only\n\ntext"],
+      ["- x\n\ntext\n\n- a\n- b", "x", "above", "b", 0, "\ntext\n\n- a\n- x\n- b"],
+      ["- a\n- b\n", "a", "below", "b", 0, "- b\n- a\n"],
+    ];
+    const wrong = [];
+    for (const [text, what, where, target, dx, want] of cases) {
+      const p = await phone({ session: session(text) });
+      await p.drag(what, where, target, { dx });
+      const got = await p.doc();
+      if (got !== want) wrong.push({ text, what, where, target, dx, want, got });
+      if (got !== text) {
+        await p.page.locator("#undo").tap(); // one step takes it all back
+        if ((await p.doc()) !== text) wrong.push({ undo: text, got: await p.doc() });
+      }
+      assert.equal(await p.page.locator(".drag-ghost, .drag-mark, .drag-shade").count(), 0);
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    }
+    assert.deepEqual(wrong, []);
+    return phone({ session: session("") });
+  },
+  async "headings are dragged with their sections"() {
+    const doc = "# A\n\na\n\n## A1\n\na1\n\n## A2\n\na2\n\n# B\n\nb\n\n# C\n\nc";
+    const cases = [
+      [doc, "#C", "above", "A", "# C\n\nc\n\n# A\n\na\n\n## A1\n\na1\n\n## A2\n\na2\n\n# B\n\nb"],
+      [doc, "#A", "above", "C", "# B\n\nb\n\n# A\n\na\n\n## A1\n\na1\n\n## A2\n\na2\n\n# C\n\nc"],
+      [doc, "#A", "below", "c", "# B\n\nb\n\n# C\n\nc\n\n# A\n\na\n\n## A1\n\na1\n\n## A2\n\na2"],
+      [doc, "#A2", "above", "A1", "# A\n\na\n\n## A2\n\na2\n\n## A1\n\na1\n\n# B\n\nb\n\n# C\n\nc"],
+      [doc, "#A1", "above", "C", "# A\n\na\n\n## A2\n\na2\n\n# B\n\nb\n\n## A1\n\na1\n\n# C\n\nc"], // into another section
+      [doc, "#B", "below", "b", doc],
+      ["# A\na\n# B\nb\n", "#B", "above", "A", "# B\nb\n# A\na\n"],
+      ["# A\n# B\n\nb", "#A", "below", "b", "# B\n\nb\n# A"], // nothing under it
+    ];
+    const wrong = [];
+    for (const [text, what, where, target, want] of cases) {
+      const p = await phone({ session: session(text), height: 1000 });
+      await p.drag(what, where, target);
+      const got = await p.doc();
+      if (got !== want) wrong.push({ text, what, where, target, want, got });
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    }
+    assert.deepEqual(wrong, []);
+    return phone({ session: session("") });
+  },
+  async "a collapsed heading is dragged whole, and stays collapsed"() {
+    const p = await phone({ session: session("# A\n\na\n\n# B\n\nb\n\n# C\n\nlast") });
+    await p.tapEnd("last");
+    await p.fold("Collapse A").tap();
+    await p.fold("Collapse B").tap();
+    await p.drag("#A", "above", "C");
+    assert.equal(await p.doc(), "# B\n\nb\n\n# A\n\na\n\n# C\n\nlast");
+    assert.deepEqual(await p.lines(), ["B", "", "A", "", "C", "", "last"]);
+    assert.equal(await p.place(), "11/11"); // the cursor is still in its text
+    return p;
+  },
+  async "dragging lifts only after holding, scrolls near the edge, and can be tapped as before"() {
+    const p = await phone({ session: session("- [ ] first\n" + Array.from({ length: 60 }, (_, i) => `- item ${i}`).join("\n")) });
+    await p.drag("first", "below", "item 3", { hold: 0 }); // moving at once scrolls instead
+    assert.match(await p.doc(), /^- \[ \] first\n- item 0/);
+    await p.page.evaluate(() => { document.querySelector(".cm-scroller").scrollTop = 0; });
+    await p.page.waitForTimeout(200);
+    await p.page.locator(".r-check").tap({ force: true });
+    assert.match(await p.doc(), /^- \[x\] first/);
+    await p.page.locator(".r-bullet").nth(1).tap({ force: true });
+    assert.equal(await p.place(), "3/61");
+    const touch = await p.drag("first", 715, null, { drop: false });
+    await p.page.locator(".drag-ghost").waitFor();
+    await p.page.waitForTimeout(1500);
+    assert.ok(await p.page.evaluate(() => document.querySelector(".cm-scroller").scrollTop) > 300);
+    await touch.end();
+    await p.page.waitForTimeout(100);
+    const at = (await p.doc()).split("\n").indexOf("- [x] first");
+    assert.ok(at > 30, `dropped at ${at}`);
     return p;
   },
 
@@ -597,7 +757,7 @@ const tests = {
     await p.tapEnd("two");
     await p.type("!");
     assert.equal(await p.sync(), "waiting");
-    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md*");
+    assert.equal((await p.tab()).replace(/\s/g, ""), "a.md");
     await p.synced("synced"); // by itself, after a pause
     assert.equal(await p.remote("a"), "one\r\ntwo!");
     assert.equal((await p.tab()).trim(), "a.md");

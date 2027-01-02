@@ -16,6 +16,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.AtomicFile;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
@@ -377,6 +378,17 @@ public class MainActivity extends Activity {
             put(json, "name", getPackageName());
             put(json, "sha1", fingerprint());
             return json.toString();
+        }
+
+        /** The short vibration when something is picked up to drag it. */
+        @JavascriptInterface
+        public void tick() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                }
+            });
         }
 
         @JavascriptInterface

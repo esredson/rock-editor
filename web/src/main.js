@@ -24,9 +24,13 @@ let tabs = [], active = null, recents = [], view, nextId = 1;
 let usedChars = []; // the special characters used last, newest first
 let collapsed = {}; // the collapsed headings of every file, by its address
 
+// A line of "===" or "---" under some text would make that text a heading. Nobody expects that from a
+// separator line, so only "#" makes headings here.
+const ATX_ONLY = { remove: ["SetextHeading"] };
+
 const syntax = new Compartment();
 const syntaxFor = (name) => {
-  if (isMarkdown(name)) return [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }), liveMarkdown, lineActions.of(linkActions)];
+  if (isMarkdown(name)) return [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: ATX_ONLY }), liveMarkdown, lineActions.of(linkActions)];
   return [EditorView.editorAttributes.of({ class: "plain" }), hangPlain, languageFor(name)?.support || []];
 };
 
@@ -391,11 +395,10 @@ function drawTabs() {
   bar.replaceChildren(...tabs.map((tab) => {
     const on = tab === active, changed = isChanged(tab);
     const label = el("button", { type: "button", onclick: () => show(tab) },
-      el("span", { className: "name", textContent: tab.name }),
-      changed && el("span", { className: "star", textContent: "*" }));
+      el("span", { className: "name", textContent: tab.name }));
     label.setAttribute("role", "tab");
     label.setAttribute("aria-selected", String(on));
-    label.setAttribute("aria-label", tab.name + (changed ? ", changed" : ""));
+    label.setAttribute("aria-label", tab.name);
     const close = on && el("button", { type: "button", className: "close", onclick: () => closeTab(tab) }, icon("close"));
     if (close) close.setAttribute("aria-label", `Close ${tab.name}`);
     tab.changed = changed;
@@ -897,9 +900,15 @@ function start() {
   document.fonts.load("100px Hanken").then(() => { forgetWidths(); view.setState(view.state); drawBar(); }).catch(() => {});
   $("scrim").onclick = () => (answer ? answer("") : closeGlyphs() || closeMenu());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") back(); });
-  // When the keyboard opens, keep the cursor above it.
+  // When the keyboard opens over the cursor, or over the match of a search, show it again. Only then:
+  // someone who scrolled away from the cursor is reading something else.
+  let height = $("editor").clientHeight;
   new ResizeObserver(() => {
-    if (view.hasFocus || !$("find").hidden) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 }) });
+    const was = height, top = $("editor").getBoundingClientRect().top;
+    height = $("editor").clientHeight;
+    if (height >= was || (!view.hasFocus && $("find").hidden)) return;
+    const { head } = view.state.selection.main, at = view.coordsAtPos(head);
+    if (at && at.bottom > top && at.top < top + was) view.dispatch({ effects: EditorView.scrollIntoView(head, { yMargin: 28 }) });
   }).observe($("editor"));
   document.addEventListener("visibilitychange", () => (document.hidden ? leave() : refresh()));
   if (session) refresh();

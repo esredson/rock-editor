@@ -94,6 +94,27 @@ export async function phone(options = {}) {
     key: async (k) => { await page.keyboard.press(k); await page.waitForTimeout(80); },
     tool: (label) => page.locator(`.line-tools button[aria-label^="${label}"]`),
     fold: (label) => page.locator(`.fold-buttons button[aria-label="${label}"]`),
+    // Holds the sign of an item, or the button of a heading ("#..."), and drags it above or below another line.
+    drag: async (what, where, target, { dx = 0, hold = 350, drop = true } = {}) => {
+      const cdp = await page.context().newCDPSession(page);
+      const points = await page.evaluate(([what, where, target]) => {
+        const lineOf = (t) => [...document.querySelectorAll(".cm-line")].find((l) => l.innerText.replace(/^(•|\d+[.)])/, "").trim().startsWith(t));
+        const middle = (b) => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 });
+        const button = what.startsWith("#") && [...document.querySelectorAll(".fold-buttons button")].find((b) => b.ariaLabel.replace(/^\w+ /, "") === what.slice(1));
+        const from = middle((button || lineOf(what).querySelector(".r-marker")).getBoundingClientRect());
+        if (!button) from.x -= 3;
+        const t = target === null ? { top: 0, bottom: 0 } : lineOf(target).getBoundingClientRect();
+        return { from, y: where === "above" ? t.top + 2 : where === "below" ? t.bottom - 2 : where };
+      }, [what, where, target]);
+      const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+      const { from, y } = points;
+      await touch("touchStart", from.x, from.y);
+      await page.waitForTimeout(hold);
+      for (let i = 1; i <= 6; i++) { await touch("touchMove", from.x + (dx * i) / 6, from.y + ((y - from.y) * i) / 6); await page.waitForTimeout(16); }
+      if (drop) await touch("touchEnd");
+      await page.waitForTimeout(80);
+      return { end: () => touch("touchEnd") };
+    },
     place: () => page.locator("#place").innerText(),
     lines: () => page.evaluate(() => [...document.querySelectorAll(".cm-line")].map((l) => l.innerText.replace(/\n$/, ""))),
     // Taps the end of the visible text of a line.

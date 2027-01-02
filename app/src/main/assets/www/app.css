@@ -45,7 +45,6 @@ header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px
 .tab{flex:none;display:flex;align-items:center;max-width:210px;height:42px;border-radius:11px 11px 0 0;color:var(--mute)}
 .tab>[role=tab]{display:flex;height:100%;align-items:center;padding:0 14px;font-size:15px;font-weight:500;white-space:nowrap}
 .tab .name{overflow:hidden;text-overflow:ellipsis}
-.tab .star{flex:none;color:var(--azure);font-weight:700;padding-left:1px}
 .tab.on{background:var(--page);color:var(--ink)}
 .tab.on>[role=tab]{padding-right:4px}
 .close{flex:none;width:36px;height:42px;display:grid;place-items:center;color:var(--mute)}
@@ -80,6 +79,17 @@ header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px
 .fold-buttons .plus{color:var(--azure)}
 .fold-buttons .plus svg{background:var(--azure-wash);stroke-width:2.2}
 
+/* dragging */
+.fold-buttons button{user-select:none;-webkit-user-select:none}
+.fold-buttons .grip{opacity:.55}
+.fold-buttons .grip svg{stroke-width:2.8}
+.dragging .line-tools{visibility:hidden}
+.drag-shade{position:absolute;left:0;right:0;z-index:1;background:var(--page);opacity:.68;pointer-events:none}
+.drag-mark{position:absolute;z-index:2;height:3px;margin-top:-1.5px;border-radius:2px;background:var(--azure);pointer-events:none}
+.drag-mark::before{content:"";position:absolute;left:-4px;top:-3px;width:9px;height:9px;border-radius:50%;background:var(--azure)}
+.drag-ghost{position:fixed;left:0;top:0;z-index:9;max-width:min(76vw,420px);padding:8px 15px;border-radius:12px;background:var(--azure);color:var(--on-azure);font-size:16px;font-weight:550;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.drag-ghost.section{font-size:18px;font-weight:700}
+
 /* wrapped rows start where the line's text starts */
 .cm-line.r-hang{text-indent:calc(-1*var(--hang));padding-left:var(--hang)!important}
 .cm-line.r-hang.r-pre{padding-left:calc(14px + var(--hang))!important}
@@ -101,15 +111,20 @@ header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px
 .r-em{font-style:italic}
 .r-strike{text-decoration:line-through;color:var(--mute)}
 .r-code{font:.87em/1 var(--mono);background:var(--tint);border-radius:5px;padding:.17em .34em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.r-link{color:var(--azure);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
+.r-link{color:var(--azure);font-weight:500;background:var(--azure-wash);border-radius:7px;padding:.1em .36em;box-decoration-break:clone;-webkit-box-decoration-break:clone;overflow-wrap:anywhere}
+.r-h .r-link{font-weight:inherit}
 .cm-line.r-quote{border-left:3px solid var(--f3);padding-left:15px!important;color:var(--mute)}
 .cm-line.r-item:not(.r-raw){padding-left:calc(var(--depth)*1.55em)!important;text-indent:-1.55em}
 .cm-line.r-item.r-quote:not(.r-raw){padding-left:calc(var(--depth)*1.55em + 15px)!important}
-.r-marker{display:inline-block;min-width:1.55em;text-indent:0;color:var(--mute);font-variant-numeric:tabular-nums}
+.r-marker{position:relative;pointer-events:none;user-select:none;-webkit-user-select:none;display:inline-block;min-width:1.55em;text-indent:0;color:var(--mute);font-variant-numeric:tabular-nums}
 .r-bullet{color:var(--azure);font-weight:700;padding-left:.2em}
 .r-done:not(.r-raw){color:var(--mute);text-decoration:line-through;text-decoration-thickness:1px}
 .r-check{display:inline-block;width:19px;height:19px;vertical-align:-4px;border:1.700px solid var(--mute);border-radius:6px;position:relative}
-.r-check::after{content:"";position:absolute;inset:-11px}
+/* hidden signs never take a touch either */
+.cm-widgetBuffer,.cm-line [contenteditable=false]{pointer-events:none}
+/* what takes the touches: from the page's edge to just before the text, except at the line's own edge */
+.r-handle::before,.r-handle::after{content:"";position:absolute;pointer-events:auto;top:0;bottom:0;left:3px;right:6px}
+.r-handle::after{left:-20px;right:calc(100% + 3px)}
 .r-check svg{display:none;stroke-width:2.3;color:var(--on-azure)}
 .r-check[aria-checked=true]{background:var(--azure);border-color:var(--azure)}
 .r-check[aria-checked=true] svg{display:block}
@@ -127,7 +142,7 @@ header{padding-right:8px;flex:none;display:flex;align-items:flex-end;height:50px
 .cm-line.r-h.r-raw::before{top:.3em;bottom:0}
 .cm-line.r-pre.r-raw{background:var(--azure-wash)}
 .r-raw .r-code{background:none;padding:0}
-.r-raw .r-link{text-decoration:none;color:inherit}
+.r-raw .r-link{background:none;padding:0;color:inherit;font-weight:inherit}
 .r-raw .c-sign{color:var(--azure);opacity:.85;font-weight:500}
 .c-sign{color:var(--mute)}
 .c-key{color:var(--azure)}.c-str{color:var(--str)}.c-num{color:var(--num)}.c-com{color:var(--mute);font-style:italic}.c-fn{color:var(--fn)}

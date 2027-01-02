@@ -10,8 +10,8 @@ android {
         applicationId 'com.esredson.rockeditor'
         minSdk 26
         targetSdk 34
-        versionCode 4
-        versionName '1.3'
+        versionCode 5
+        versionName '1.4'
     }
 
     // One shared key, so every build installs over the last one. It is a debug key with a public

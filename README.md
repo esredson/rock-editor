@@ -4,9 +4,10 @@ A clean text editor for Android that formats markdown as you write.
 
 - **Formatted lines.** Markdown signs are hidden. Put the cursor on a formatted line and tap the pencil beside it to see and edit its markdown. Leaving the line formats it again. What you type is formatted at once.
 - **Icons beside the line** for everything that acts on it: edit its markdown, open a link, choose where a link goes.
-- **Headings** collapse with the `-` at their right, and expand with the `+`. Rock remembers the collapsed headings of each file.
+- **Headings** collapse with the `-` at their right, and expand with the `+`. Rock remembers the collapsed headings of each file. Only `#` makes headings: a line of `---` under some text is a separator line.
+- **Drag and drop.** Hold the sign of a list item (its bullet, number or checkbox) until it lifts, and drag it, with everything under it. Move to the right or left to change its level. Hold the `-` or `+` of a heading to drag its whole section. Numbered lists count themselves again.
 - **Links** to the web, `[site](https://example.com)`, to files, `[plan](../Work/plan.md)`, and to a heading in the same file, `[budget](#budget)`. Type `[text](` and tap the link icon to choose a file or a heading.
-- **Files save themselves** about 2 seconds after you stop typing. A `*` marks a file with changes still to save. If saving isn't possible, or the file changed somewhere else, the save icon gets a red mark and nothing is overwritten.
+- **Files save themselves** about 2 seconds after you stop typing. The save icon is lit while there are changes still to save. If saving isn't possible, or the file changed somewhere else, the save icon gets a red mark and nothing is overwritten.
 - **Tabs** at the top.
 - **The bar at the bottom:** line number and number of lines, undo, redo, search, special characters, save, and save as. Search ignores case and accents.
 - **Google Drive**, inside the app: open a file, save a new one, link to one. You edit a copy on the phone, so the internet is never needed to write.
@@ -59,6 +60,7 @@ Or open the folder in Android Studio and press Run: the built editor is already 
 | `web/src` | The editor, built on [CodeMirror](https://codemirror.net) |
 | `web/src/livemd.js` | Hiding markdown, and the line in markdown mode |
 | `web/src/folding.js` | Headings: collapsing them and linking to them |
+| `web/src/moving.js`, `web/src/dragging.js` | Drag and drop: what moves where, and the finger |
 | `web/src/linetools.js` | The icons beside the line |
 | `web/src/links.js` | Link paths |
 | `web/src/drive.js` | Google Drive requests, copies and syncing |

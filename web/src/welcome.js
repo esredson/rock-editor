@@ -9,6 +9,8 @@ Write in plain text and **markdown** takes care of the looks. Tap this line, the
 - [Links to the web](https://commonmark.org/help/)
 - Links to files and headings: type \`[my notes](\` and tap the link icon beside the line
 
+Hold the sign of a list item, or the \`-\` beside a heading, to drag it somewhere else.
+
 1. Numbered lists
 2. That keep counting for you
 

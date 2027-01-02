@@ -1,6 +1,6 @@
 // Live markdown: every line shows its formatting with the markdown signs hidden.
 // One line at a time can be put in "markdown mode", where its signs are visible.
-import { EditorState, StateEffect, StateField, Prec, findClusterBreak } from "@codemirror/state";
+import { ChangeSet, EditorState, StateEffect, StateField, Prec, findClusterBreak } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
@@ -8,6 +8,8 @@ import { insertNewlineAndIndent } from "@codemirror/commands";
 import { beforeHidden, collapsing, foldButtons } from "./folding.js";
 import { lineActions, lineTools } from "./linetools.js";
 import { hang } from "./hanging.js";
+import { holdToDrag } from "./dragging.js";
+import { keyboardOpen } from "./keyboard.js";
 
 /* ---------- which line is in markdown mode (its start position, or -1) ---------- */
 
@@ -27,40 +29,46 @@ export const rawLine = StateField.define({
 
 /* ---------- widgets that stand in for hidden signs ---------- */
 
+// The sign of a list item: "•", a number or a checkbox. Tapping a checkbox ticks it, tapping another
+// sign puts the cursor in the item, and holding any of them drags the item.
+//
+// Android shows its options (Cut, Paste...) only if the spot where the selection begins is editable. This
+// isn't, so touches pass through it to the line. Only the handle takes them, and it keeps away from both edges.
 class Marker extends WidgetType {
-  constructor(text) { super(); this.text = text; }
-  eq(o) { return o.text === this.text; }
-  toDOM() {
+  constructor(text, checked) { super(); this.text = text; this.checked = checked; }
+  eq(o) { return o.text === this.text && o.checked === this.checked; }
+  toDOM(view) {
     const el = document.createElement("span");
     el.className = this.text === "•" ? "r-marker r-bullet" : "r-marker";
-    el.textContent = this.text;
+    if (this.text) el.textContent = this.text;
+    else {
+      const box = el.appendChild(document.createElement("span"));
+      box.className = "r-check";
+      box.setAttribute("role", "checkbox");
+      box.setAttribute("aria-checked", String(this.checked));
+      box.setAttribute("aria-label", "Done");
+      box.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+    }
+    const handle = el.appendChild(document.createElement("span"));
+    handle.className = "r-handle";
+    const line = () => view.state.doc.lineAt(view.posAtDOM(el));
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("touchstart", (e) => holdToDrag(e, view, () => ({ kind: "item", from: line().from })), { passive: true });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (this.text) {
+        view.dispatch({ selection: { anchor: visibleStart(view.state, line()) } });
+        view.focus();
+      } else this.tick(view, line());
+    });
     return el;
   }
-}
-
-class Checkbox extends WidgetType {
-  constructor(checked) { super(); this.checked = checked; }
-  eq(o) { return o.checked === this.checked; }
-  toDOM(view) {
-    const wrap = document.createElement("span");
-    wrap.className = "r-marker";
-    const box = wrap.appendChild(document.createElement("span"));
-    box.className = "r-check";
-    box.setAttribute("role", "checkbox");
-    box.setAttribute("aria-checked", String(this.checked));
-    box.setAttribute("aria-label", "Done");
-    box.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
-    const toggle = (e) => {
-      e.preventDefault();
-      const line = view.state.doc.lineAt(view.posAtDOM(wrap));
-      const m = /\[[ xX]\]/.exec(line.text);
-      if (!m) return;
-      const at = line.from + m.index + 1;
-      view.dispatch({ changes: { from: at, to: at + 1, insert: this.checked ? " " : "x" }, userEvent: "input.toggle" });
-    };
-    wrap.addEventListener("mousedown", (e) => e.preventDefault());
-    wrap.addEventListener("click", toggle);
-    return wrap;
+  tick(view, line) {
+    const m = /\[[ xX]\]/.exec(line.text), at = m && line.from + m.index + 1;
+    if (!m) return;
+    if (!keyboardOpen()) view.contentDOM.blur(); // or this tap opens it
+    view.dispatch({ changes: { from: at, to: at + 1, insert: this.checked ? " " : "x" }, userEvent: "input.toggle" });
   }
   ignoreEvent() { return true; }
 }
@@ -122,17 +130,13 @@ export function scan(state, from, to) {
         return name !== "InlineCode";
       }
 
-      const heading = /^(ATX|Setext)Heading(\d)$/.exec(name);
+      const heading = /^ATXHeading(\d)$/.exec(name);
       if (heading) {
         const signs = node.getChildren("HeaderMark");
-        const start = lineFrom(node.from);
-        // While it is being typed, "#" alone stays visible, and so does a "-" under some text.
-        if (heading[1] === "ATX" ? spaceAfter(signs[0].to) === signs[0].to : signs[0].to - signs[0].from < 3) return;
-        addLine(start, `r-h r-h${heading[2]}`);
-        if (heading[1] === "ATX") {
-          hide(signs[0].from, spaceAfter(signs[0].to), { block: true });
-          if (signs[1]) hide(signs[1].from, signs[1].to, {});
-        }
+        if (spaceAfter(signs[0].to) === signs[0].to) return; // "#" alone stays visible while it is being typed
+        addLine(lineFrom(node.from), `r-h r-h${heading[1]}`);
+        hide(signs[0].from, spaceAfter(signs[0].to), { block: true });
+        if (signs[1]) hide(signs[1].from, signs[1].to, {});
         return;
       }
 
@@ -181,7 +185,7 @@ export function scan(state, from, to) {
         let end = spaceAfter(node.to), widget;
         if (task && task.from <= line.to) {
           const checked = /x/i.test(doc.sliceString(task.from, task.to));
-          widget = new Checkbox(checked);
+          widget = new Marker("", checked);
           end = spaceAfter(task.to);
           if (checked) addLine(line.from, "r-done");
         } else {
@@ -287,7 +291,7 @@ const livePlugin = ViewPlugin.fromClass(class {
         seen.add(raw);
         deco.push(Decoration.line({ class: "r-raw" }).range(raw));
       }
-      for (const m of found.marks) deco.push(Decoration.mark({ class: m.cls }).range(m.from, m.to));
+      for (const m of found.marks) deco.push(Decoration.mark({ class: m.cls, inclusiveStart: true }).range(m.from, m.to));
       for (const h of found.hides) {
         if (h.line === raw) continue;
         const range = Decoration.replace({ widget: h.widget }).range(h.from, h.to);
@@ -375,7 +379,19 @@ function backspace(view) {
   return pos === sel.head && from === prev ? false : remove(from, to);
 }
 
+// Before the first letter of bold text, a link and so on, the reader sees nothing else. So there the
+// cursor counts as being before the hidden signs, or a new line would part them from their text.
+function beforeSigns(state, pos) {
+  const line = state.doc.lineAt(pos);
+  if (state.field(rawLine) === line.from) return pos;
+  const { hides } = scanLine(state, line);
+  for (let h; (h = hides.find((x) => x.to === pos && x.group?.inFrom === pos)); ) pos = h.from;
+  return pos;
+}
+
 function enter(view) {
+  const { from, to } = view.state.selection.main, first = beforeSigns(view.state, from);
+  if (from === to && first !== from) view.dispatch({ selection: { anchor: first } });
   const { state } = view, sel = state.selection.main;
   const line = state.doc.lineAt(sel.head);
   if (sel.empty) {
@@ -407,7 +423,17 @@ function enter(view) {
       if (pos === line.to && pos !== sel.head) view.dispatch({ selection: { anchor: pos } });
     }
   }
-  return insertNewlineContinueMarkup(view) || insertNewlineAndIndent(view);
+  let next = null;
+  insertNewlineContinueMarkup({ state: view.state, dispatch: (tr) => { next = tr; } });
+  if (!next) return insertNewlineAndIndent(view);
+  // An item that becomes empty keeps the space after its sign. Without it, it is no item.
+  const above = next.newDoc.line(Math.max(1, next.newDoc.lineAt(next.newSelection.main.head).number - 1));
+  if (!/^[\s>]*([-*+]|\d+[.)])( \[[ xX]\])?$/.test(above.text)) view.dispatch(next);
+  else {
+    const space = next.changes.compose(ChangeSet.of({ from: above.to, insert: " " }, next.newDoc.length));
+    view.dispatch({ changes: space, selection: { anchor: next.newSelection.main.head + 1 }, userEvent: "input", scrollIntoView: true });
+  }
+  return true;
 }
 
 export function toggleRaw(view) {

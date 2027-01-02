@@ -4,7 +4,7 @@ import { Facet } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { icon } from "./dom.js";
-import { canCollapse, folding } from "./folding.js";
+import { folding, isHeading } from "./folding.js";
 
 export const lineActions = Facet.define();
 const EACH = 36;
@@ -36,7 +36,7 @@ export const lineTools = ViewPlugin.fromClass(class {
         // The first icon stands beside the line, the others below it, or above it at the end of the screen.
         const top = middle - EACH / 2, rest = (actions.length - 1) * EACH;
         const up = rest > 0 && top + EACH + rest > scroll + box.height && top - rest >= scroll;
-        const beside = !!state.field(folding, false) && canCollapse(state, line); // a heading has its "-" there already
+        const beside = !!state.field(folding, false) && isHeading(state, line); // a heading has its own button there
         return { actions, beside, up, top: up ? top - rest : top, left: text.right - box.left };
       },
       write: (m) => {
